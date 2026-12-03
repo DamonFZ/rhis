@@ -20,12 +20,29 @@ class Appointment extends Model
         'guest_name',
     ];
 
+    public const STATUS_CANCELLED = 0;
+
+    public const STATUS_BOOKED = 1;
+
+    public const STATUS_FULFILLED = 2;
+
+    public const STATUS_LABELS = [
+        self::STATUS_CANCELLED => '已取消',
+        self::STATUS_BOOKED => '已预约',
+        self::STATUS_FULFILLED => '已履约',
+    ];
+
     protected $casts = [
         'start_time' => 'datetime',
         'end_time' => 'datetime',
         'status' => 'integer',
         'is_guest' => 'boolean',
     ];
+
+    public static function statusLabel(?int $status): string
+    {
+        return self::STATUS_LABELS[$status] ?? '未知';
+    }
 
     /**
      * 预约客户展示名称（统一访问器：兼容会员与散客）
