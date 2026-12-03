@@ -423,6 +423,22 @@ class PatientProfileResource extends Resource
                 Tables\Actions\DeleteAction::make(),
             ])
             ->bulkActions([
+                Tables\Actions\BulkAction::make('export_selected')
+                    ->label('导出选中客户')
+                    ->icon('heroicon-o-arrow-down-tray')
+                    ->color('success')
+                    ->action(function (\Illuminate\Database\Eloquent\Collection $records) {
+                        $patients = PatientProfile::whereIn('id', $records->pluck('id'))
+                            ->with(['activePackages', 'latestConsumptionRecord'])
+                            ->get();
+
+                        $fileName = '客户档案_'.now()->format('Ymd_His').'.xlsx';
+
+                        return \Maatwebsite\Excel\Facades\Excel::download(
+                            new \App\Exports\PatientProfilesExport($patients),
+                            $fileName
+                        );
+                    }),
                 // 暂时屏蔽批量删除功能，防止员工误操作
                 // Tables\Actions\BulkActionGroup::make([
                 //     Tables\Actions\DeleteBulkAction::make(),
