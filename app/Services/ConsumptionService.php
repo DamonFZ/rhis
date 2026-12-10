@@ -36,7 +36,16 @@ class ConsumptionService
                 throw new \RuntimeException('所选套餐不属于当前客户');
             }
 
-            $requestedSessions = (int) ($data['deducted_sessions'] ?? 1);
+            $requestedSessions = filter_var(
+                $data['deducted_sessions'] ?? 1,
+                FILTER_VALIDATE_INT,
+                ['options' => ['min_range' => 1]]
+            );
+
+            if ($requestedSessions === false) {
+                throw new \InvalidArgumentException('扣减次数必须为大于 0 的整数');
+            }
+
             $remainingBefore = (int) $lockedPackage->remaining_sessions;
 
             if ($requestedSessions > $remainingBefore) {

@@ -7,6 +7,7 @@ use App\Models\Campaign;
 use App\Models\RehabPackage;
 use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
 use Laravel\Sanctum\PersonalAccessToken;
@@ -16,9 +17,17 @@ class Phase0ApiTest extends TestCase
 {
     protected function setUp(): void
     {
+        putenv('DB_CONNECTION=sqlite');
+        putenv('DB_DATABASE=:memory:');
+        $_ENV['DB_CONNECTION'] = 'sqlite';
+        $_ENV['DB_DATABASE'] = ':memory:';
+        $_SERVER['DB_CONNECTION'] = 'sqlite';
+        $_SERVER['DB_DATABASE'] = ':memory:';
+
         parent::setUp();
 
-        Schema::dropAllTables();
+        abort_unless(DB::getDriverName() === 'sqlite' && DB::getDatabaseName() === ':memory:', 500, 'API 测试必须运行在内存 SQLite。');
+
         $this->createApiTables();
     }
 

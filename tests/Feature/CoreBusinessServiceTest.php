@@ -6,6 +6,7 @@ use App\Models\Appointment;
 use App\Models\Campaign;
 use App\Models\CommissionSetting;
 use App\Models\ConsumptionRecord;
+use App\Models\PatientPackage;
 use App\Models\PatientProfile;
 use App\Models\RehabPackage;
 use App\Models\User;
@@ -13,6 +14,7 @@ use App\Services\AppointmentService;
 use App\Services\ConsumptionService;
 use App\Services\PackageService;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
@@ -22,9 +24,17 @@ class CoreBusinessServiceTest extends TestCase
 
     protected function setUp(): void
     {
+        putenv('DB_CONNECTION=sqlite');
+        putenv('DB_DATABASE=:memory:');
+        $_ENV['DB_CONNECTION'] = 'sqlite';
+        $_ENV['DB_DATABASE'] = ':memory:';
+        $_SERVER['DB_CONNECTION'] = 'sqlite';
+        $_SERVER['DB_DATABASE'] = ':memory:';
+
         parent::setUp();
 
-        Schema::dropAllTables();
+        abort_unless(DB::getDriverName() === 'sqlite' && DB::getDatabaseName() === ':memory:', 500, '业务测试必须运行在内存 SQLite。');
+
         $this->createBusinessTables();
 
         CommissionSetting::create([
@@ -131,6 +141,46 @@ class CoreBusinessServiceTest extends TestCase
         $this->assertDatabaseCount('consumption_records', 0);
     }
 
+    public function test_deduct_rejects_non_positive_sessions_and_cross_customer_package(): void
+    {
+        $package = $this->patient->patientPackages()->create([
+            'package_name' => '安全校验套餐',
+            'total_sessions' => 3,
+            'remaining_sessions' => 3,
+            'status' => 'active',
+        ]);
+
+        try {
+            app(ConsumptionService::class)->deductPackage(
+                $this->patient,
+                $package,
+                ['deducted_sessions' => -1, 'treatment_date' => '2026-12-10']
+            );
+            $this->fail('负数扣次应被拒绝');
+        } catch (\InvalidArgumentException $exception) {
+            $this->assertSame('扣减次数必须为大于 0 的整数', $exception->getMessage());
+        }
+
+        $otherPatient = PatientProfile::create([
+            'patient_id' => 'P-TEST-OTHER',
+            'name' => '其他客户',
+        ]);
+
+        try {
+            app(ConsumptionService::class)->deductPackage(
+                $otherPatient,
+                $package,
+                ['deducted_sessions' => 1, 'treatment_date' => '2026-12-10']
+            );
+            $this->fail('跨客户套餐扣次应被拒绝');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('所选套餐不属于当前客户', $exception->getMessage());
+        }
+
+        $this->assertSame(3, $package->refresh()->remaining_sessions);
+        $this->assertDatabaseCount('consumption_records', 0);
+    }
+
     public function test_zero_actual_deduction_does_not_create_positive_service_commission(): void
     {
         $package = $this->patient->patientPackages()->create([
@@ -152,6 +202,78 @@ class CoreBusinessServiceTest extends TestCase
 
         $this->assertSame(0, $record->deducted_sessions);
         $this->assertSame(0.0, (float) $record->employees()->first()->pivot->commission_amount);
+    }
+
+    public function test_filament_package_create_action_uses_service_and_syncs_sales(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $sales = User::factory()->count(2)->create();
+
+        \Livewire\Livewire::test(
+            \App\Filament\Resources\PatientProfileResource\RelationManagers\PatientPackagesRelationManager::class,
+            ['ownerRecord' => $this->patient, 'pageClass' => \App\Filament\Resources\PatientProfileResource\Pages\EditPatientProfile::class]
+        )
+            ->callTableAction('create', null, [
+                'package_name' => 'Web 表单套餐',
+                'package_type' => '单次',
+                'total_sessions' => 2,
+                'remaining_sessions' => 2,
+                'price' => 1000,
+                'original_price' => 1000,
+                'average_price' => 500,
+                'purchase_date' => '2026-12-10',
+                'status' => 'active',
+                'salesperson_ids' => $sales->pluck('id')->all(),
+                'sales_type' => 1,
+            ])
+            ->assertHasNoTableActionErrors();
+
+        $package = PatientPackage::query()->where('package_name', 'Web 表单套餐')->firstOrFail();
+        $this->assertSame($sales->first()->id, $package->salesperson_id);
+        $this->assertSame(2, $package->salespersons()->count());
+        $this->assertDatabaseHas('patient_package_sales', [
+            'patient_package_id' => $package->id,
+            'user_id' => $sales[0]->id,
+            'commission_amount' => 15,
+        ]);
+    }
+
+    public function test_filament_consumption_create_action_deducts_and_syncs_employees(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $package = $this->patient->patientPackages()->create([
+            'package_name' => 'Web 划扣套餐',
+            'total_sessions' => 5,
+            'remaining_sessions' => 5,
+            'status' => 'active',
+        ]);
+        $therapists = User::factory()->count(2)->create();
+
+        \Livewire\Livewire::test(
+            \App\Filament\Resources\PatientProfileResource\RelationManagers\ConsumptionRecordsRelationManager::class,
+            ['ownerRecord' => $this->patient, 'pageClass' => \App\Filament\Resources\PatientProfileResource\Pages\EditPatientProfile::class]
+        )
+            ->callTableAction('create', null, [
+                'patient_package_id' => $package->id,
+                'employee_ids' => $therapists->pluck('id')->all(),
+                'deducted_sessions' => 2,
+                'treatment_date' => '2026-12-10',
+                'treatment_content' => 'Web Action 测试',
+                'remaining_sessions' => 0,
+                'package_name' => '',
+                'source_type' => ConsumptionRecord::SOURCE_MEMBER,
+            ])
+            ->assertHasNoTableActionErrors();
+
+        $this->assertSame(3, $package->refresh()->remaining_sessions);
+        $record = ConsumptionRecord::query()->where('treatment_content', 'Web Action 测试')->firstOrFail();
+        $this->assertSame(3, $record->remaining_sessions);
+        $this->assertSame(2, $record->employees()->count());
+        $this->assertDatabaseHas('consumption_record_user', [
+            'consumption_record_id' => $record->id,
+            'user_id' => $therapists[0]->id,
+            'commission_amount' => 15,
+        ]);
     }
 
     public function test_upgrade_accumulates_sessions_and_creates_transfer_record_without_rededuction(): void
