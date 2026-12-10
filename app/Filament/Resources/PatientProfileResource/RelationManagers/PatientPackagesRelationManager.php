@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\PatientProfileResource\RelationManagers;
 
 use App\Models\RehabPackage;
+use App\Services\PackageService;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Resources\RelationManagers\RelationManager;
@@ -176,81 +177,13 @@ class PatientPackagesRelationManager extends RelationManager
     }
 
     /**
-     * 创建前：将多选员工数组转换为首个员工ID写入 salesperson_id，保留数组用于 afterCreate 平分
-     */
-    protected function mutateFormDataBeforeCreate(array $data): array
-    {
-        $employeeIds = array_values(array_filter((array) ($data['salesperson_ids'] ?? []), 'is_numeric'));
-        $data['salesperson_id'] = $employeeIds[0] ?? null;
-        unset($data['salesperson_ids']);
-
-        // 暂存员工ID数组到实例属性，供 afterCreate 使用
-        $this->pendingSalespersonIds = $employeeIds;
-
-        return $data;
-    }
-
-    /**
-     * 创建后：平分销售提成并写入 patient_package_sales
-     */
-    protected function afterCreate(): void
-    {
-        $this->syncSalespersons($this->record, $this->pendingSalespersonIds ?? []);
-    }
-
-    /**
-     * 编辑回显：将 pivot 中的员工ID回填到多选框
+     * 编辑回显：将 pivot 中的员工ID回填到多选框。
      */
     protected function mutateFormDataBeforeFill(array $data): array
     {
         $data['salesperson_ids'] = $this->record->salespersons()->pluck('user_id')->toArray();
 
         return $data;
-    }
-
-    /**
-     * 编辑保存前：同样转换为首个员工ID
-     */
-    protected function mutateFormDataBeforeSave(array $data): array
-    {
-        $employeeIds = array_values(array_filter((array) ($data['salesperson_ids'] ?? []), 'is_numeric'));
-        $data['salesperson_id'] = $employeeIds[0] ?? null;
-        unset($data['salesperson_ids']);
-
-        $this->pendingSalespersonIds = $employeeIds;
-
-        return $data;
-    }
-
-    /**
-     * 编辑保存后：重新同步销售分成
-     */
-    protected function afterSave(): void
-    {
-        $this->syncSalespersons($this->record, $this->pendingSalespersonIds ?? []);
-    }
-
-    /**
-     * 通用：根据总提成平分并同步到中间表
-     */
-    protected function syncSalespersons(\App\Models\PatientPackage $package, array $employeeIds): void
-    {
-        $employeeCount = count($employeeIds);
-        if ($employeeCount === 0) {
-            $package->salespersons()->detach();
-
-            return;
-        }
-
-        $totalCommission = (float) $package->sales_commission;
-        $splitCommission = round($totalCommission / $employeeCount, 2);
-
-        $syncData = [];
-        foreach ($employeeIds as $employeeId) {
-            $syncData[$employeeId] = ['commission_amount' => $splitCommission];
-        }
-
-        $package->salespersons()->sync($syncData);
     }
 
     public function table(Table $table): Table
@@ -331,10 +264,29 @@ class PatientPackagesRelationManager extends RelationManager
                     ]),
             ])
             ->headerActions([
-                Tables\Actions\CreateAction::make(),
+                Tables\Actions\CreateAction::make()
+                    ->using(function (array $data, PackageService $packageService): \App\Models\PatientPackage {
+                        return $packageService->storeManual(
+                            $this->getOwnerRecord(),
+                            $data,
+                            $data['salesperson_ids'] ?? []
+                        );
+                    }),
             ])
             ->actions([
-                Tables\Actions\EditAction::make(),
+                Tables\Actions\EditAction::make()
+                    ->mutateRecordDataUsing(function (\App\Models\PatientPackage $record, array $data): array {
+                        $data['salesperson_ids'] = $record->salespersons()->pluck('user_id')->toArray();
+
+                        return $data;
+                    })
+                    ->using(function (array $data, \App\Models\PatientPackage $record, PackageService $packageService): \App\Models\PatientPackage {
+                        return $packageService->updateManual(
+                            $record,
+                            $data,
+                            $data['salesperson_ids'] ?? []
+                        );
+                    }),
                 Tables\Actions\DeleteAction::make(),
                 \Filament\Tables\Actions\Action::make('upgrade')
                     ->label('升级套餐')
@@ -408,81 +360,10 @@ class PatientPackagesRelationManager extends RelationManager
                             ->options([1 => '自主开发', 2 => '康复续卡', 3 => '协助开单'])
                             ->required(),
                     ])
-                    ->action(function (array $data, \App\Models\PatientPackage $record) {
-                        \Illuminate\Support\Facades\DB::transaction(function () use ($data, $record) {
-                            $usedSessions = (int) $data['used_sessions'];
-                            // 升级前保留原套餐的剩余次数与总次数，用于累加
-                            $oldRemaining = (int) $record->remaining_sessions;
-                            $oldTotal = (int) $record->total_sessions;
-                            $oldExpiry = $record->expiry_date ? Carbon::parse($record->expiry_date) : null;
+                    ->action(function (array $data, \App\Models\PatientPackage $record, PackageService $packageService) {
+                        $newRehabPackage = RehabPackage::findOrFail($data['new_id']);
+                        $packageService->upgrade($record, $newRehabPackage, $data);
 
-                            $record->update(['status' => 'upgraded', 'remaining_sessions' => 0]);
-
-                            $newR = \App\Models\RehabPackage::findOrFail($data['new_id']);
-                            $set = \App\Models\CommissionSetting::first();
-                            $rates = [1 => $set->sales_type_1_rate / 100, 2 => $set->sales_type_2_rate / 100, 3 => $set->sales_type_3_rate / 100];
-
-                            // 营销活动：检查新套餐是否有进行中的活动赠送次数
-                            $campaignInfo = \App\Models\Campaign::getActiveExtraCountForPackage($newR->id);
-                            $extraCount = $campaignInfo ? $campaignInfo['extra_count'] : 0;
-                            $campaignName = $campaignInfo ? $campaignInfo['campaign']->name : null;
-
-                            $newPackageTotal = $newR->total_sessions + $extraCount;
-                            $packageName = $campaignName
-                                ? $newR->name." [{$campaignName}赠{$extraCount}次]"
-                                : $newR->name;
-
-                            // 次数累加：总次数 = 原总次数 + 新套餐次数(含赠送)；剩余 = 原剩余 + 新套餐次数(含赠送) - 结转已用
-                            $newTotal = $oldTotal + $newPackageTotal;
-                            $newRemaining = max(0, $oldRemaining + $newPackageTotal - $usedSessions);
-
-                            // 到期日顺延：固定到期日优先，否则在原到期日（未过期）基础上顺延，否则从今日起算
-                            $totalDays = ($newR->validity_days ?? 0) + ($newR->extension_days ?? 0);
-                            if ($newR->valid_end_date) {
-                                $expiryDate = $newR->valid_end_date;
-                            } elseif ($oldExpiry && $oldExpiry->isFuture()) {
-                                $expiryDate = $oldExpiry->copy()->addDays($totalDays);
-                            } else {
-                                $expiryDate = now()->addDays($totalDays);
-                            }
-
-                            // 销售提成平分逻辑
-                            $employeeIds = array_values((array) $data['sales_ids']);
-                            $employeeCount = count($employeeIds);
-                            $totalCommission = $data['diff'] * ($rates[$data['sales_type']] ?? 0.03);
-                            $splitCommission = $employeeCount > 0 ? round($totalCommission / $employeeCount, 2) : 0;
-
-                            $newP = \App\Models\PatientPackage::create([
-                                'patient_profile_id' => $record->patient_profile_id, 'package_code' => $newR->package_code,
-                                'package_name' => $packageName, 'package_type' => $newR->package_type,
-                                'total_sessions' => $newTotal, 'remaining_sessions' => $newRemaining,
-                                'price' => $newR->price, 'original_price' => $newR->original_price, 'average_price' => $newR->average_price,
-                                'status' => 'active', 'is_extendable' => $newR->is_extendable, 'extension_days' => $newR->extension_days,
-                                'is_shareable' => $newR->is_shareable, 'purchase_date' => now(),
-                                'expiry_date' => $expiryDate,
-                                'salesperson_id' => $employeeIds[0] ?? null, 'sales_type' => $data['sales_type'],
-                                'sales_commission' => $totalCommission,
-                            ]);
-
-                            // 为每位升单员工写入平分提成记录
-                            $syncData = [];
-                            foreach ($employeeIds as $employeeId) {
-                                $syncData[$employeeId] = ['commission_amount' => $splitCommission];
-                            }
-                            $newP->salespersons()->sync($syncData);
-
-                            if ($usedSessions > 0) {
-                                \App\Models\ConsumptionRecord::create([
-                                    'patient_profile_id' => $record->patient_profile_id, 'patient_package_id' => $newP->id,
-                                    'package_name' => $newP->package_name, 'deducted_sessions' => 0,
-                                    'remaining_sessions' => $newP->remaining_sessions,
-                                    'treatment_date' => now(),
-                                    'treatment_content' => "系统结转：套餐升级，扣除原套餐已用 {$usedSessions} 次",
-                                ]);
-
-                                $newP->refresh();
-                            }
-                        });
                         \Filament\Notifications\Notification::make()->title('套餐升级完成')->success()->send();
                     }),
             ])

@@ -3,9 +3,8 @@
 namespace App\Filament\Resources\ConsumptionRecordResource\Pages;
 
 use App\Filament\Resources\ConsumptionRecordResource;
-use App\Models\CommissionSetting;
-use App\Models\ConsumptionRecord;
 use App\Models\User;
+use App\Services\ConsumptionService;
 use Filament\Actions\Action;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
@@ -50,35 +49,8 @@ class ManageConsumptionRecords extends ManageRecords
                         ->label('康复内容')
                         ->rows(3),
                 ])
-                ->action(function (array $data): void {
-                    $therapistIds = $data['therapists'] ?? [];
-                    $amount = $data['amount'] ?? 0;
-
-                    $record = ConsumptionRecord::create([
-                        'is_anonymous' => true,
-                        'patient_profile_id' => null,
-                        'patient_package_id' => null,
-                        'package_name' => '单次体验',
-                        'source_type' => ConsumptionRecord::SOURCE_TRIAL,
-                        'amount' => $amount,
-                        'deducted_sessions' => 1,
-                        'remaining_sessions' => 0,
-                        'treatment_date' => $data['treatment_date'],
-                        'treatment_content' => $data['treatment_content'] ?? null,
-                    ]);
-
-                    if (! empty($therapistIds)) {
-                        $commissionSetting = CommissionSetting::first();
-                        $baseCommission = $commissionSetting ? ($commissionSetting->service_commission ?? 15.00) : 15.00;
-                        $therapistCount = count($therapistIds);
-                        $splitCommission = $baseCommission / $therapistCount;
-
-                        $syncData = [];
-                        foreach ($therapistIds as $therapistId) {
-                            $syncData[$therapistId] = ['commission_amount' => $splitCommission];
-                        }
-                        $record->employees()->sync($syncData);
-                    }
+                ->action(function (array $data, ConsumptionService $consumptionService): void {
+                    $consumptionService->createAnonymousTrial($data, $data['therapists'] ?? []);
                 }),
         ];
     }

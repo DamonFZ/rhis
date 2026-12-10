@@ -7,10 +7,11 @@ use App\Filament\Resources\PatientProfileResource\RelationManagers\AssessmentsRe
 use App\Filament\Resources\PatientProfileResource\RelationManagers\ConsumptionRecordsRelationManager;
 use App\Filament\Resources\PatientProfileResource\RelationManagers\ImagingRecordsRelationManager;
 use App\Filament\Resources\PatientProfileResource\RelationManagers\PatientPackagesRelationManager;
-use App\Models\CommissionSetting;
 use App\Models\PatientPackage;
 use App\Models\PatientProfile;
 use App\Models\User;
+use App\Services\ConsumptionService;
+use App\Services\PackageService;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Infolists;
@@ -20,7 +21,6 @@ use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Actions\Action;
 use Filament\Tables\Table;
-use Illuminate\Support\Facades\DB;
 use SimpleSoftwareIO\QrCode\Facades\QrCode;
 
 class PatientProfileResource extends Resource
@@ -160,27 +160,17 @@ class PatientProfileResource extends Resource
                                     ->label('康复内容')
                                     ->rows(2),
                             ])
-                            ->action(function (array $data, PatientProfile $record) {
-                                DB::transaction(function () use ($data, $record) {
-                                    // 检查套餐次数是否足够
-                                    $p = PatientPackage::lockForUpdate()->findOrFail($data['patient_package_id']);
-                                    if ($p->remaining_sessions < $data['deducted_sessions']) {
-                                        throw new \Exception('次数不足');
-                                    }
+                            ->action(function (array $data, PatientProfile $record, ConsumptionService $consumptionService) {
+                                $package = PatientPackage::findOrFail($data['patient_package_id']);
+                                $consumptionService->deductPackage(
+                                    $record,
+                                    $package,
+                                    $data,
+                                    $data['therapist_ids'],
+                                    ConsumptionService::INSUFFICIENT_STRICT,
+                                    'per_employee_full'
+                                );
 
-                                    // 创建消费记录，模型中的 creating 钩子会自动扣减套餐剩余次数
-                                    $c = \App\Models\ConsumptionRecord::create([
-                                        'patient_profile_id' => $record->id,
-                                        'patient_package_id' => $p->id,
-                                        'deducted_sessions' => $data['deducted_sessions'],
-                                        'treatment_date' => $data['treatment_date'],
-                                        'treatment_content' => $data['treatment_content'],
-                                    ]);
-
-                                    // 计算员工提成
-                                    $amt = CommissionSetting::first()->service_commission ?? 15.00;
-                                    $c->users()->sync(array_fill_keys($data['therapist_ids'], ['commission_amount' => $amt]));
-                                });
                                 Notification::make()->title('划扣成功')->success()->send();
                             })
                     ),
@@ -219,70 +209,11 @@ class PatientProfileResource extends Resource
                                     })
                                     ->required(),
                             ])
-                            ->action(function (array $data, \App\Models\PatientProfile $record) {
-                                \Illuminate\Support\Facades\DB::transaction(function () use ($data, $record) {
-                                    $rehabPkg = \App\Models\RehabPackage::findOrFail($data['rehab_package_id']);
+                            ->action(function (array $data, PatientProfile $record, PackageService $packageService) {
+                                $rehabPkg = \App\Models\RehabPackage::findOrFail($data['rehab_package_id']);
+                                $packageService->purchase($record, $rehabPkg, $data);
 
-                                    if ($rehabPkg->valid_end_date && now()->gt($rehabPkg->valid_end_date)) {
-                                        throw new \Exception('该套餐已过固定有效期限，无法购买');
-                                    }
-
-                                    $expiryDate = $rehabPkg->valid_end_date
-                                        ? $rehabPkg->valid_end_date
-                                        : now()->addDays($rehabPkg->validity_days + $rehabPkg->extension_days);
-
-                                    $setting = \App\Models\CommissionSetting::first();
-                                    $rates = [
-                                        1 => ($setting->sales_type_1_rate ?? 3) / 100,
-                                        2 => ($setting->sales_type_2_rate ?? 1) / 100,
-                                        3 => ($setting->sales_type_3_rate ?? 2) / 100,
-                                    ];
-
-                                    // 营销活动：检查是否有进行中的活动赠送次数
-                                    $campaignInfo = \App\Models\Campaign::getActiveExtraCountForPackage($rehabPkg->id);
-                                    $extraCount = $campaignInfo ? $campaignInfo['extra_count'] : 0;
-                                    $campaignName = $campaignInfo ? $campaignInfo['campaign']->name : null;
-
-                                    $totalSessions = $rehabPkg->total_sessions + $extraCount;
-                                    $packageName = $campaignName
-                                        ? $rehabPkg->name." [{$campaignName}赠{$extraCount}次]"
-                                        : $rehabPkg->name;
-
-                                    // 销售提成平分逻辑
-                                    $employeeIds = array_values((array) $data['salesperson_ids']);
-                                    $employeeCount = count($employeeIds);
-                                    $totalCommission = $rehabPkg->price * ($rates[$data['sales_type']] ?? 0.03);
-                                    $splitCommission = $employeeCount > 0 ? round($totalCommission / $employeeCount, 2) : 0;
-
-                                    $newPackage = \App\Models\PatientPackage::create([
-                                        'patient_profile_id' => $record->id,
-                                        'package_code' => $rehabPkg->package_code,
-                                        'package_name' => $packageName,
-                                        'package_type' => $rehabPkg->package_type,
-                                        'total_sessions' => $totalSessions,
-                                        'remaining_sessions' => $totalSessions,
-                                        'price' => $rehabPkg->price,
-                                        'original_price' => $rehabPkg->original_price,
-                                        'average_price' => $rehabPkg->average_price,
-                                        'status' => 'active',
-                                        'is_extendable' => $rehabPkg->is_extendable,
-                                        'extension_days' => $rehabPkg->extension_days,
-                                        'is_shareable' => $rehabPkg->is_shareable,
-                                        'purchase_date' => now(),
-                                        'expiry_date' => $expiryDate,
-                                        'salesperson_id' => $employeeIds[0] ?? null,
-                                        'sales_type' => $data['sales_type'],
-                                        'sales_commission' => $totalCommission,
-                                    ]);
-
-                                    // 为每位选中员工写入平分提成记录
-                                    $syncData = [];
-                                    foreach ($employeeIds as $employeeId) {
-                                        $syncData[$employeeId] = ['commission_amount' => $splitCommission];
-                                    }
-                                    $newPackage->salespersons()->sync($syncData);
-                                });
-                                \Filament\Notifications\Notification::make()->title('套餐购买成功')->success()->send();
+                                Notification::make()->title('套餐购买成功')->success()->send();
                             })
                     ),
                 \Filament\Tables\Columns\TextColumn::make('single_session_trigger')
@@ -332,49 +263,22 @@ class PatientProfileResource extends Resource
                                     ->default('散客单次消费')
                                     ->rows(2),
                             ])
-                            ->action(function (array $data, \App\Models\PatientProfile $record) {
-                                \Illuminate\Support\Facades\DB::transaction(function () use ($data, $record) {
-                                    $r = \App\Models\RehabPackage::findOrFail($data['rehab_id']);
-                                    $set = \App\Models\CommissionSetting::first();
-                                    $rates = [
-                                        1 => ($set->sales_type_1_rate ?? 3) / 100,
-                                        2 => ($set->sales_type_2_rate ?? 1) / 100,
-                                        3 => ($set->sales_type_3_rate ?? 2) / 100,
-                                    ];
-
-                                    $nP = \App\Models\PatientPackage::create([
-                                        'patient_profile_id' => $record->id,
-                                        'package_code' => $r->package_code,
-                                        'package_name' => $r->name.' [单次散客]',
-                                        'package_type' => '单次',
-                                        'total_sessions' => 1,
-                                        'remaining_sessions' => 0,
-                                        'price' => $data['actual_price'],
-                                        'original_price' => $r->original_price,
-                                        'average_price' => $data['actual_price'],
-                                        'status' => 'completed',
-                                        'is_extendable' => 0,
-                                        'extension_days' => 0,
-                                        'is_shareable' => 0,
-                                        'purchase_date' => $data['t_date'],
-                                        'expiry_date' => $data['t_date'],
-                                        'salesperson_id' => $data['sales_id'],
+                            ->action(function (array $data, PatientProfile $record, ConsumptionService $consumptionService) {
+                                $rehabPackage = \App\Models\RehabPackage::findOrFail($data['rehab_id']);
+                                $consumptionService->createSingleSale(
+                                    $record,
+                                    $rehabPackage,
+                                    [
+                                        'actual_price' => $data['actual_price'],
+                                        'sales_id' => $data['sales_id'],
                                         'sales_type' => $data['sales_type'],
-                                        'sales_commission' => $data['actual_price'] * ($rates[$data['sales_type']] ?? 0.03),
-                                    ]);
-
-                                    $c = \App\Models\ConsumptionRecord::create([
-                                        'patient_profile_id' => $record->id,
-                                        'patient_package_id' => $nP->id,
-                                        'package_name' => $nP->package_name,
-                                        'deducted_sessions' => 1,
-                                        'remaining_sessions' => 0,
                                         'treatment_date' => $data['t_date'],
                                         'treatment_content' => $data['content'],
-                                    ]);
-                                    $c->users()->sync(array_fill_keys($data['therapist_ids'], ['commission_amount' => $set->service_commission ?? 15.00]));
-                                });
-                                \Filament\Notifications\Notification::make()->title('散客收银完成')->success()->send();
+                                    ],
+                                    $data['therapist_ids']
+                                );
+
+                                Notification::make()->title('散客收银完成')->success()->send();
                             })
                     ),
                 Tables\Columns\TextColumn::make('created_at')

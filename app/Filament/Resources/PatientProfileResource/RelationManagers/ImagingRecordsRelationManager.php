@@ -3,32 +3,33 @@
 namespace App\Filament\Resources\PatientProfileResource\RelationManagers;
 
 use App\Models\PatientPackage;
-use App\Models\ConsumptionRecord;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables;
 use Filament\Tables\Table;
-use Intervention\Image\ImageManager;
-use Intervention\Image\Drivers\Gd\Driver;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Intervention\Image\Drivers\Gd\Driver;
+use Intervention\Image\ImageManager;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 
 class ImagingRecordsRelationManager extends RelationManager
 {
     protected static string $relationship = 'imagingRecords';
+
     protected static ?string $title = '康复记录';
 
     private function createCompressedImageUploader(string $filename): \Closure
     {
         return function (TemporaryUploadedFile $file) use ($filename): string {
-            $manager = new ImageManager(new Driver());
+            $manager = new ImageManager(new Driver);
             $image = $manager->read($file->getRealPath());
             $image->scaleDown(width: 1080);
             $encoded = $image->toWebp(50);
-            $path = 'imaging/' . date('Y/m/d') . '/' . $filename . '_' . Str::random(32) . '.webp';
+            $path = 'imaging/'.date('Y/m/d').'/'.$filename.'_'.Str::random(32).'.webp';
             Storage::disk('public')->put($path, $encoded->toString());
+
             return $path;
         };
     }
@@ -42,7 +43,7 @@ class ImagingRecordsRelationManager extends RelationManager
                         Forms\Components\TextInput::make('record_no')
                             ->label('记录编号')
                             ->disabled()
-                            ->default(fn () => 'IR' . date('YmdHis') . rand(100, 999)),
+                            ->default(fn () => 'IR'.date('YmdHis').rand(100, 999)),
                         Forms\Components\Select::make('record_type')
                             ->label('记录类型')
                             ->options([
@@ -65,6 +66,7 @@ class ImagingRecordsRelationManager extends RelationManager
                             ->label('选择套餐包')
                             ->options(function () {
                                 $patientProfile = $this->getOwnerRecord();
+
                                 return PatientPackage::where('patient_profile_id', $patientProfile->id)
                                     ->where('status', 'active')
                                     ->pluck('package_name', 'id')
@@ -74,7 +76,7 @@ class ImagingRecordsRelationManager extends RelationManager
                             ->nullable()
                             ->reactive()
                             ->afterStateUpdated(function (callable $set, $state) {
-                                if (!$state) {
+                                if (! $state) {
                                     $set('deducted_sessions', null);
                                     $set('treatment_content', null);
                                     $set('package_name', null);
@@ -113,10 +115,10 @@ class ImagingRecordsRelationManager extends RelationManager
                             ->label('')
                             ->columnSpanFull()
                             ->hidden(fn (callable $get) => empty($get('warning_message')))
-                            ->content(fn (callable $get) => '<span class="text-red-500">' . $get('warning_message') . '</span>'),
+                            ->content(fn (callable $get) => '<span class="text-red-500">'.$get('warning_message').'</span>'),
                     ])
                     ->columns(2),
-                
+
                 Forms\Components\Section::make('标准体态照片 SOP')
                     ->schema([
                         Forms\Components\Grid::make(3)
@@ -147,7 +149,7 @@ class ImagingRecordsRelationManager extends RelationManager
                                     ->saveUploadedFileUsing($this->createCompressedImageUploader('back_sitting')),
                             ]),
                     ]),
-                
+
                 Forms\Components\Section::make('步态/动态视频')
                     ->schema([
                         Forms\Components\FileUpload::make('video_url')
@@ -155,7 +157,7 @@ class ImagingRecordsRelationManager extends RelationManager
                             ->acceptedFileTypes(['video/mp4', 'video/quicktime'])
                             ->directory('imaging_videos'),
                     ]),
-                
+
                 Forms\Components\Section::make('备注')
                     ->schema([
                         Forms\Components\Textarea::make('remark')
@@ -208,33 +210,37 @@ class ImagingRecordsRelationManager extends RelationManager
                     ->using(function (array $data, $livewire) {
                         // 获取当前客户记录
                         $patientProfile = $livewire->getOwnerRecord();
-                        
+
                         // 创建ImagingRecord
                         $imagingRecord = \App\Models\ImagingRecord::create([
                             'patient_profile_id' => $patientProfile->id,
-                            'record_no' => $data['record_no'] ?? 'IR' . date('YmdHis') . rand(100, 999),
+                            'record_no' => $data['record_no'] ?? 'IR'.date('YmdHis').rand(100, 999),
                             'record_type' => $data['record_type'],
                             'treatment_date' => $data['treatment_date'],
                             'photo_urls' => $data['photo_urls'] ?? null,
                             'video_url' => $data['video_url'] ?? null,
                             'remark' => $data['remark'] ?? null,
                         ]);
-                        
+
                         // 如果有套餐扣减信息，创建消费记录
                         if (isset($data['patient_package_id']) && isset($data['deducted_sessions']) && $data['deducted_sessions'] > 0) {
                             $package = \App\Models\PatientPackage::find($data['patient_package_id']);
                             if ($package && $package->isActive()) {
-                                \App\Models\ConsumptionRecord::create([
-                                    'patient_profile_id' => $patientProfile->id,
-                                    'patient_package_id' => $data['patient_package_id'],
-                                    'package_name' => $data['package_name'] ?? $package->package_name,
-                                    'deducted_sessions' => $data['deducted_sessions'],
-                                    'treatment_date' => $data['treatment_date'],
-                                    'treatment_content' => $data['treatment_content'] ?? '',
-                                ]);
+                                app(\App\Services\ConsumptionService::class)->deductPackage(
+                                    $patientProfile,
+                                    $package,
+                                    [
+                                        'package_name' => $data['package_name'] ?? $package->package_name,
+                                        'deducted_sessions' => $data['deducted_sessions'],
+                                        'treatment_date' => $data['treatment_date'],
+                                        'treatment_content' => $data['treatment_content'] ?? '',
+                                    ],
+                                    [],
+                                    \App\Services\ConsumptionService::INSUFFICIENT_CLAMP
+                                );
                             }
                         }
-                        
+
                         return $imagingRecord;
                     }),
             ])
@@ -250,10 +256,12 @@ class ImagingRecordsRelationManager extends RelationManager
                         ->action(function (\Illuminate\Database\Eloquent\Collection $records) {
                             if ($records->count() < 2 || $records->count() > 5) {
                                 \Filament\Notifications\Notification::make()->warning()->title('请选择 2 到 5 条记录进行对比')->send();
+
                                 return;
                             }
                             $ids = $records->pluck('id')->join(',');
-                            return redirect()->to('/admin/compare-imaging?ids=' . $ids);
+
+                            return redirect()->to('/admin/compare-imaging?ids='.$ids);
                         }),
                 ]),
             ])

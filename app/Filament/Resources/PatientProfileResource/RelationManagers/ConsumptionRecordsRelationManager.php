@@ -2,11 +2,10 @@
 
 namespace App\Filament\Resources\PatientProfileResource\RelationManagers;
 
-use App\Models\CommissionSetting;
 use App\Models\ConsumptionRecord;
 use App\Models\PatientPackage;
-use App\Models\RehabPackage;
 use App\Models\User;
+use App\Services\ConsumptionService;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Resources\RelationManagers\RelationManager;
@@ -31,6 +30,7 @@ class ConsumptionRecordsRelationManager extends RelationManager
                     ->label('选择套餐包')
                     ->options(function () {
                         $patientProfile = $this->getOwnerRecord();
+
                         return PatientPackage::where('patient_profile_id', $patientProfile->id)
                             ->where('status', 'active')
                             ->pluck('package_name', 'id')
@@ -46,7 +46,7 @@ class ConsumptionRecordsRelationManager extends RelationManager
                     ->searchable()
                     ->required()
                     ->helperText('提成将在选中的员工间平分'),
-//                    ->dehydrated(false), // 核心 1：绝对不能少！告诉 Filament 别把它当主表字段保存
+                //                    ->dehydrated(false), // 核心 1：绝对不能少！告诉 Filament 别把它当主表字段保存
                 Forms\Components\TextInput::make('deducted_sessions')
                     ->label('扣减次数')
                     ->numeric()
@@ -82,40 +82,13 @@ class ConsumptionRecordsRelationManager extends RelationManager
                     ->label('')
                     ->columnSpanFull()
                     ->hidden(fn (callable $get) => empty($get('warning_message')))
-                    ->content(fn (callable $get) => '<span class="text-red-500">' . $get('warning_message') . '</span>'),
+                    ->content(fn (callable $get) => '<span class="text-red-500">'.$get('warning_message').'</span>'),
             ]);
     }
 
-    // 核心 2：必须改为 public 方法，让闭包可以无障碍调用
     public function syncEmployeesLogic(ConsumptionRecord $record, array $employeeIds): void
     {
-        if (empty($employeeIds) || !$record->patient_package_id) {
-            $record->employees()->detach();
-            return;
-        }
-
-        $patientPackage = PatientPackage::find($record->patient_package_id);
-        if (!$patientPackage) {
-            return;
-        }
-
-        $deductedSessions = $record->deducted_sessions;
-
-        // 从全局提成设置中读取单次服务提成
-        $commissionSetting = CommissionSetting::first();
-        $baseCommission = $commissionSetting ? ($commissionSetting->service_commission ?? 15.00) : 15.00;
-        $totalCommission = $baseCommission * $deductedSessions;
-
-        $employeeCount = count($employeeIds);
-        if ($employeeCount > 0) {
-            $splitCommission = $totalCommission / $employeeCount;
-            $syncData = [];
-            foreach ($employeeIds as $employeeId) {
-                // 将计算好的金额压入同步数据
-                $syncData[$employeeId] = ['commission_amount' => $splitCommission];
-            }
-            $record->employees()->sync($syncData);
-        }
+        app(ConsumptionService::class)->updateEmployees($record, $employeeIds);
     }
 
     public function table(Table $table): Table
@@ -133,6 +106,7 @@ class ConsumptionRecordsRelationManager extends RelationManager
                         if ($employees->isEmpty()) {
                             return '-';
                         }
+
                         return $employees->pluck('name')->join(', ');
                     })
                     ->default('-'),
@@ -161,35 +135,29 @@ class ConsumptionRecordsRelationManager extends RelationManager
             ])
             ->headerActions([
                 Tables\Actions\CreateAction::make()
-                    // 1. 保存前：把员工ID截获到暂存区，并从保存数据中剔除（防止报错）
-                    ->mutateFormDataUsing(function (array $data, RelationManager $livewire): array {
-                        $livewire->tempEmployeeIds = $data['employee_ids'] ?? [];
-                        unset($data['employee_ids']);
-                        return $data;
-                    })
-                    // 2. 保存后：从中转站拿出ID执行提成计算
-                    ->after(function (ConsumptionRecord $record, RelationManager $livewire) {
-                        $livewire->syncEmployeesLogic($record, $livewire->tempEmployeeIds);
-                        $livewire->tempEmployeeIds = []; // 用完清空
+                    ->using(function (array $data, RelationManager $livewire, ConsumptionService $consumptionService): ConsumptionRecord {
+                        $employeeIds = $data['employee_ids'] ?? [];
+                        $package = PatientPackage::findOrFail($data['patient_package_id']);
+
+                        return $consumptionService->deductPackage(
+                            $livewire->getOwnerRecord(),
+                            $package,
+                            $data,
+                            $employeeIds,
+                            ConsumptionService::INSUFFICIENT_CLAMP,
+                            'split_total'
+                        );
                     }),
             ])
             ->actions([
                 Tables\Actions\EditAction::make()
-                    // 1. 加载编辑表单时：回填之前选中的员工
                     ->mutateRecordDataUsing(function (ConsumptionRecord $record, array $data): array {
                         $data['employee_ids'] = $record->employees()->pluck('users.id')->toArray();
+
                         return $data;
                     })
-                    // 2. 保存修改前：截获并剔除
-                    ->mutateFormDataUsing(function (array $data, RelationManager $livewire): array {
-                        $livewire->tempEmployeeIds = $data['employee_ids'] ?? [];
-                        unset($data['employee_ids']);
-                        return $data;
-                    })
-                    // 3. 保存修改后：重新计算并同步
-                    ->after(function (ConsumptionRecord $record, RelationManager $livewire) {
-                        $livewire->syncEmployeesLogic($record, $livewire->tempEmployeeIds);
-                        $livewire->tempEmployeeIds = [];
+                    ->using(function (array $data, ConsumptionRecord $record, ConsumptionService $consumptionService): ConsumptionRecord {
+                        return $consumptionService->updateRecord($record, $data, $data['employee_ids'] ?? []);
                     }),
                 Tables\Actions\DeleteAction::make(),
             ])

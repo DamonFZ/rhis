@@ -3,6 +3,7 @@
 namespace App\Filament\Widgets;
 
 use App\Models\Appointment;
+use App\Services\AppointmentService;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Saade\FilamentFullCalendar\Widgets\FullCalendarWidget;
@@ -89,6 +90,9 @@ class AppointmentCalendarWidget extends FullCalendarWidget
             \Saade\FilamentFullCalendar\Actions\CreateAction::make()
                 ->label('新增预约')
                 ->model(Appointment::class)
+                ->using(function (array $data, AppointmentService $appointmentService): Appointment {
+                    return $appointmentService->create($data);
+                })
                 ->mountUsing(function (Form $form, array $arguments) {
                     $form->fill([
                         'start_time' => isset($arguments['start']) ? \Carbon\Carbon::parse($arguments['start'])->toDateTimeString() : now()->toDateTimeString(),
@@ -104,7 +108,10 @@ class AppointmentCalendarWidget extends FullCalendarWidget
         return [
             \Saade\FilamentFullCalendar\Actions\EditAction::make()
                 ->label('编辑')
-                ->model(Appointment::class),
+                ->model(Appointment::class)
+                ->using(function (array $data, Appointment $record, AppointmentService $appointmentService): Appointment {
+                    return $appointmentService->update($record, $data);
+                }),
             \Saade\FilamentFullCalendar\Actions\DeleteAction::make()
                 ->label('删除')
                 ->model(Appointment::class),

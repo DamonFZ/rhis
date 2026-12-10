@@ -205,6 +205,7 @@
 | 次数扣减 | ✅ 已完成 | 创建消费记录时自动扣减剩余次数 |
 | 余额不足拦截 | ✅ 已完成 | 扣减时检查余额，不足则拦截 |
 | 事务保护 | ✅ 已完成 | 扣减操作使用数据库事务 |
+| 共享交易 Service | ✅ 已完成 | 购买/升级、普通套餐维护统一调用 `App\Services\PackageService`；会员划扣、散客/体验开单、单次散客收银及服务提成统一调用 `ConsumptionService`；预约创建/更新统一调用 `AppointmentService`，供 Web 与 `/api/v1` 复用 |
 
 **字段：**
 - `patient_profile_id` - 关联客户ID（外键）
