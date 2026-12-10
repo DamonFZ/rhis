@@ -267,6 +267,7 @@ class CoreBusinessServiceTest extends TestCase
 
         $this->assertSame(3, $package->refresh()->remaining_sessions);
         $record = ConsumptionRecord::query()->where('treatment_content', 'Web Action 测试')->firstOrFail();
+        $this->assertSame('Web 划扣套餐', $record->package_name);
         $this->assertSame(3, $record->remaining_sessions);
         $this->assertSame(2, $record->employees()->count());
         $this->assertDatabaseHas('consumption_record_user', [

@@ -75,7 +75,9 @@ class ConsumptionService
             $record = $this->storeRecord([
                 'patient_profile_id' => $patient->id,
                 'patient_package_id' => $lockedPackage->id,
-                'package_name' => $data['package_name'] ?? $lockedPackage->package_name,
+                'package_name' => filled($data['package_name'] ?? null)
+                    ? $data['package_name']
+                    : $lockedPackage->package_name,
                 'source_type' => $data['source_type'] ?? ConsumptionRecord::SOURCE_MEMBER,
                 'is_anonymous' => false,
                 'amount' => $data['amount'] ?? null,
