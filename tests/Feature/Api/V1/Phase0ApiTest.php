@@ -106,6 +106,34 @@ class Phase0ApiTest extends TestCase
             ->assertJsonMissingPath('data.access_token');
     }
 
+    public function test_http_client_errors_and_rate_limit_use_standard_json(): void
+    {
+        $this->getJson('/api/v1/auth/login')
+            ->assertStatus(405)
+            ->assertJsonPath('code', 405)
+            ->assertJsonPath('message', '请求方法不被允许');
+
+        User::factory()->create([
+            'username' => 'throttled_user',
+            'password' => Hash::make('correct-password'),
+        ]);
+
+        for ($attempt = 0; $attempt < 10; $attempt++) {
+            $this->postJson('/api/v1/auth/login', [
+                'account' => 'throttled_user',
+                'password' => 'wrong-password',
+            ])->assertStatus(401);
+        }
+
+        $this->postJson('/api/v1/auth/login', [
+            'account' => 'throttled_user',
+            'password' => 'wrong-password',
+        ])
+            ->assertStatus(429)
+            ->assertJsonPath('code', 429)
+            ->assertJsonPath('message', '请求过于频繁，请稍后再试');
+    }
+
     public function test_unauthenticated_api_returns_401_instead_of_redirect(): void
     {
         $this->getJson('/api/v1/auth/me')

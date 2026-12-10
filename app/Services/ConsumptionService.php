@@ -218,7 +218,7 @@ class ConsumptionService
         if ($mode === 'per_employee_full') {
             $splitCommission = $baseCommission;
         } else {
-            $totalCommission = $baseCommission * max(1, $deductedSessions);
+            $totalCommission = $baseCommission * max(0, $deductedSessions);
             $splitCommission = $totalCommission / count($employeeIds);
         }
 

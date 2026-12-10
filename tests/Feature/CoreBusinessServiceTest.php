@@ -131,6 +131,29 @@ class CoreBusinessServiceTest extends TestCase
         $this->assertDatabaseCount('consumption_records', 0);
     }
 
+    public function test_zero_actual_deduction_does_not_create_positive_service_commission(): void
+    {
+        $package = $this->patient->patientPackages()->create([
+            'package_name' => '已完成套餐',
+            'total_sessions' => 1,
+            'remaining_sessions' => 0,
+            'status' => 'completed',
+        ]);
+        $therapist = User::factory()->create();
+
+        $record = app(ConsumptionService::class)->deductPackage(
+            $this->patient,
+            $package,
+            ['deducted_sessions' => 1, 'treatment_date' => '2026-12-10'],
+            [$therapist->id],
+            ConsumptionService::INSUFFICIENT_CLAMP,
+            'split_total'
+        );
+
+        $this->assertSame(0, $record->deducted_sessions);
+        $this->assertSame(0.0, (float) $record->employees()->first()->pivot->commission_amount);
+    }
+
     public function test_upgrade_accumulates_sessions_and_creates_transfer_record_without_rededuction(): void
     {
         $oldPackage = $this->patient->patientPackages()->create([
