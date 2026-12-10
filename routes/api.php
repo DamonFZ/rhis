@@ -1,6 +1,7 @@
 <?php
 
-use Illuminate\Http\Request;
+use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\DictionaryController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -8,12 +9,18 @@ use Illuminate\Support\Facades\Route;
 | API Routes
 |--------------------------------------------------------------------------
 |
-| Here is where you can register API routes for your application. These
-| routes are loaded by the RouteServiceProvider and all of them will
-| be assigned to the "api" middleware group. Make something great!
+| Phase 0 uses token-based authentication for shared store tablets.
 |
 */
 
-Route::middleware('auth:sanctum')->get('/user', function (Request $request) {
-    return $request->user();
+Route::prefix('v1')->group(function (): void {
+    Route::post('auth/login', [AuthController::class, 'login'])
+        ->middleware('throttle:10,1')
+        ->name('api.v1.auth.login');
+
+    Route::middleware(['auth:sanctum', 'active.user'])->group(function (): void {
+        Route::post('auth/logout', [AuthController::class, 'logout'])->name('api.v1.auth.logout');
+        Route::get('auth/me', [AuthController::class, 'me'])->name('api.v1.auth.me');
+        Route::get('dictionaries/init', [DictionaryController::class, 'init'])->name('api.v1.dictionaries.init');
+    });
 });

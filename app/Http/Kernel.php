@@ -67,5 +67,6 @@ class Kernel extends HttpKernel
         'set.mobile.locale' => \App\Http\Middleware\SetMobileLocale::class,
         'wechat.oauth' => \Overtrue\LaravelWeChat\Middleware\OAuthAuthenticate::class,
         'wechat.proxy.auth' => \App\Http\Middleware\WeChatProxyAuth::class,
+        'active.user' => \App\Http\Middleware\EnsureActiveUser::class,
     ];
 }

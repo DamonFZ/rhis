@@ -548,6 +548,26 @@
 
 ---
 
+## 模块九：Android Pad / API v1 基础底座
+
+### 9.1 Sanctum 设备鉴权与基础字典
+
+**功能描述：** 面向门店共用 Android Pad 提供 `/api/v1` JSON 接口，使用长期 Sanctum Personal Access Token 鉴权。
+
+| 功能点 | 状态 | 说明 |
+| ------ | ---- | ---- |
+| 统一响应格式 | ✅ 已完成 | 成功/错误均为 `{code, message, data}`；401/403/404/422/500 返回标准 JSON |
+| 账号或邮箱登录 | ✅ 已完成 | `POST /api/v1/auth/login`，支持 `device_name`，登录限流 10 次/分钟 |
+| 最小权限 Token | ✅ 已完成 | 仅签发 `pad:appointments`、`pad:patients`、`pad:consumptions`、`pad:assessments`、`pad:imaging`，不包含删除、报表、系统设置权限 |
+| 当前设备与账号 | ✅ 已完成 | `GET /api/v1/auth/me` 返回用户、设备名、abilities、最后使用时间和过期时间 |
+| 当前设备退出 | ✅ 已完成 | `POST /api/v1/auth/logout` 只删除当前 Token，不影响其他设备 |
+| 离职访问控制 | ✅ 已完成 | 已标记离职员工禁止登录；旧 Token 访问时返回 403 并删除当前 Token |
+| Pad 初始化字典 | ✅ 已完成 | `GET /api/v1/dictionaries/init` 返回未离职员工、启用套餐、生效活动及赠送规则、预约/消费枚举、体态评估字典 |
+| 评估键名对齐 | ✅ 已完成 | 7 个围度键、7 个柔软度键、14 个体态标签键及选项严格对齐现有 Filament 评估表单 |
+| 接口契约 | ✅ 已完成 | 请求/响应与评估 JSON 精确结构见 `docs/RHIS_API_CONTRACT.md`；后续接口变更必须同步更新 |
+
+---
+
 ## 已移除功能
 
 | 模块 | 功能 | 移除时间 | 原因 |
