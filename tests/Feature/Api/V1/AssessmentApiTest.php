@@ -270,6 +270,130 @@ class AssessmentApiTest extends Phase1ApiTestCase
         $this->putJson('/api/v1/assessments/99999', ['remark' => 'x'])->assertStatus(404);
     }
 
+    public function test_compare_returns_grouped_rows_and_trends(): void
+    {
+        $patient = PatientProfile::create(['patient_id' => 'LS-CMP-1', 'name' => '对比客户']);
+
+        $a1 = $this->createAssessment($patient, [
+            'assessment_no' => 'PA-CMP-001', 'assessment_date' => '2026-01-01', 'assessment_type' => 1,
+            'height' => 170, 'weight' => 80, 'bmi' => 27.68, 'body_fat_rate' => 25,
+            'circumference' => ['chest' => 100, 'waist' => 90, 'hip' => 100, 'left_arm' => 30, 'right_arm' => 30, 'left_thigh' => 55, 'right_thigh' => 55],
+            'flexibility' => ['trunk' => '差', 'hamstrings' => '差', 'iliopsoas' => '一般', 'quadriceps' => '好', 'calf' => '一般', 'shoulder_1' => '好', 'shoulder_2' => '差'],
+            'posture_tags' => ['side_head' => ['前引'], 'side_cervical' => ['过于前曲'], 'side_scapula' => ['内旋'], 'side_thoracic' => ['过于后凸'], 'side_lumbar' => ['过于前曲'], 'side_pelvis' => ['前倾'], 'side_knee' => ['超伸'], 'back_cervical' => ['旋转'], 'back_shoulder' => ['右高'], 'back_scapula' => ['前引'], 'back_thoracolumbar' => ['C形'], 'back_pelvis' => ['右侧倾'], 'back_knee' => ['膝外翻'], 'back_foot' => ['扁平足']],
+            'body_canvas_path' => 'assessments/cmp1.webp',
+        ]);
+        $a2 = $this->createAssessment($patient, [
+            'assessment_no' => 'PA-CMP-002', 'assessment_date' => '2026-02-01', 'assessment_type' => 2,
+            'height' => 170, 'weight' => 75, 'bmi' => 25.95, 'body_fat_rate' => 22,
+            'circumference' => ['chest' => 98, 'waist' => 85, 'hip' => 99, 'left_arm' => 29, 'right_arm' => 29, 'left_thigh' => 53, 'right_thigh' => 53],
+            'flexibility' => ['trunk' => '好', 'hamstrings' => '差', 'iliopsoas' => '一般', 'quadriceps' => '好', 'calf' => '一般', 'shoulder_1' => '好', 'shoulder_2' => '差'],
+            'posture_tags' => ['side_head' => ['中立位'], 'side_cervical' => ['中心轴'], 'side_scapula' => ['内旋'], 'side_thoracic' => ['过于后凸'], 'side_lumbar' => ['过于前曲'], 'side_pelvis' => ['前倾'], 'side_knee' => ['超伸'], 'back_cervical' => ['旋转'], 'back_shoulder' => ['右高'], 'back_scapula' => ['前引'], 'back_thoracolumbar' => ['C形'], 'back_pelvis' => ['右侧倾'], 'back_knee' => ['膝外翻'], 'back_foot' => ['扁平足']],
+            'body_canvas_path' => 'assessments/cmp2.webp',
+        ]);
+
+        // 故意乱序传入，验证按日期升序排列
+        $response = $this->postJson('/api/v1/patients/'.$patient->id.'/assessments/compare', [
+            'assessment_ids' => [$a2->id, $a1->id],
+        ])->assertOk();
+
+        $data = $response->json('data');
+
+        $this->assertSame($patient->id, $data['patient']['id']);
+        $this->assertSame('对比客户', $data['patient']['name']);
+        $this->assertCount(2, $data['columns']);
+        $this->assertSame([$a1->id, $a2->id], array_column($data['columns'], 'id'));
+        $this->assertSame('2026-01-01', $data['columns'][0]['assessment_date']);
+        $this->assertSame('初评', $data['columns'][0]['assessment_type_label']);
+        $this->assertNotNull($data['columns'][0]['body_canvas_url']);
+        $this->assertCount(5, $data['groups']);
+
+        $groups = collect($data['groups'])->keyBy('key');
+
+        $weight = collect($groups['basic']['rows'])->firstWhere('key', 'weight');
+        $this->assertEquals([80.0, 75.0], $weight['values']);
+        $this->assertEquals(-5.0, $weight['delta']);
+        $this->assertSame('-5.00 kg', $weight['delta_text']);
+        $this->assertSame('improved', $weight['trend']);
+        $this->assertTrue($weight['changed']);
+
+        $height = collect($groups['basic']['rows'])->firstWhere('key', 'height');
+        $this->assertSame('unchanged', $height['trend']);
+        $this->assertSame('无变化', $height['delta_text']);
+
+        $waist = collect($groups['circumference']['rows'])->firstWhere('key', 'waist');
+        $this->assertSame('improved', $waist['trend']);
+        $this->assertSame('-5.00 cm', $waist['delta_text']);
+
+        $trunk = collect($groups['flexibility']['rows'])->firstWhere('key', 'trunk');
+        $this->assertSame('changed', $trunk['trend']);
+        $this->assertSame('有变化', $trunk['delta_text']);
+
+        $sideHead = collect($groups['posture_side']['rows'])->firstWhere('key', 'side_head');
+        $this->assertSame('changed', $sideHead['trend']);
+
+        $backShoulder = collect($groups['posture_back']['rows'])->firstWhere('key', 'back_shoulder');
+        $this->assertSame('unchanged', $backShoulder['trend']);
+        $this->assertSame('无变化', $backShoulder['delta_text']);
+    }
+
+    public function test_compare_supports_three_records(): void
+    {
+        $patient = PatientProfile::create(['patient_id' => 'LS-CMP-3', 'name' => '三次客户']);
+        $a1 = $this->createAssessment($patient, ['assessment_no' => 'PA-C3-001', 'assessment_date' => '2026-01-01']);
+        $a2 = $this->createAssessment($patient, ['assessment_no' => 'PA-C3-002', 'assessment_date' => '2026-02-01']);
+        $a3 = $this->createAssessment($patient, ['assessment_no' => 'PA-C3-003', 'assessment_date' => '2026-03-01']);
+
+        $response = $this->postJson('/api/v1/patients/'.$patient->id.'/assessments/compare', [
+            'assessment_ids' => [$a3->id, $a1->id, $a2->id],
+        ])->assertOk();
+
+        $data = $response->json('data');
+        $this->assertCount(3, $data['columns']);
+        $this->assertSame([$a1->id, $a2->id, $a3->id], array_column($data['columns'], 'id'));
+        // 基础体测每行 values 含 3 个元素
+        $basicRows = $data['groups'][0]['rows'];
+        $this->assertCount(3, $basicRows[0]['values']);
+    }
+
+    public function test_compare_validates_record_count_2_to_5(): void
+    {
+        $patient = PatientProfile::create(['patient_id' => 'LS-CMP-V', 'name' => '数量客户']);
+        $a1 = $this->createAssessment($patient, ['assessment_no' => 'PA-CV-001']);
+        $a2 = $this->createAssessment($patient, ['assessment_no' => 'PA-CV-002']);
+
+        // 少于 2 条
+        $this->postJson('/api/v1/patients/'.$patient->id.'/assessments/compare', [
+            'assessment_ids' => [$a1->id],
+        ])->assertStatus(422)->assertJsonValidationErrors(['assessment_ids'], 'data.errors');
+
+        // 多于 5 条：构造 6 条真实记录
+        $ids = [$a1->id, $a2->id];
+        for ($i = 3; $i <= 6; $i++) {
+            $ids[] = $this->createAssessment($patient, ['assessment_no' => 'PA-CV-00'.$i])->id;
+        }
+        $this->postJson('/api/v1/patients/'.$patient->id.'/assessments/compare', [
+            'assessment_ids' => $ids,
+        ])->assertStatus(422)->assertJsonValidationErrors(['assessment_ids'], 'data.errors');
+    }
+
+    public function test_compare_rejects_records_from_other_patients(): void
+    {
+        $patientA = PatientProfile::create(['patient_id' => 'LS-CMP-A', 'name' => '客户A']);
+        $patientB = PatientProfile::create(['patient_id' => 'LS-CMP-B', 'name' => '客户B']);
+        $a1 = $this->createAssessment($patientA, ['assessment_no' => 'PA-CA-001']);
+        $a2 = $this->createAssessment($patientA, ['assessment_no' => 'PA-CA-002']);
+        $b1 = $this->createAssessment($patientB, ['assessment_no' => 'PA-CB-001']);
+
+        $this->postJson('/api/v1/patients/'.$patientA->id.'/assessments/compare', [
+            'assessment_ids' => [$a1->id, $b1->id],
+        ])->assertStatus(422)->assertJsonPath('message', '所选评估记录不全部属于该客户');
+
+        // 全部属于该客户时正常通过
+        $this->postJson('/api/v1/patients/'.$patientA->id.'/assessments/compare', [
+            'assessment_ids' => [$a1->id, $a2->id],
+        ])->assertOk();
+    }
+
     private function createAssessment(PatientProfile $patient, array $overrides = []): PhysicalAssessment
     {
         return PhysicalAssessment::create(array_merge([

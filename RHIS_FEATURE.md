@@ -628,6 +628,8 @@
 | 新建评估 | ✅ 已完成 | `POST /api/v1/patients/{patientId}/assessments`，支持存为草稿（status=0）或已完成（status=1）；自动生成评估编号、缺省 BMI 自动计算；支持 `body_canvas_image` 文件或 `body_canvas_base64` 传图，经 Intervention 压缩为 WebP（宽≤800、质量 80） |
 | 更新评估 | ✅ 已完成 | `PUT /api/v1/assessments/{id}`，兼容 `POST /api/v1/assessments/{id}`（multipart + `_method=PUT`）；未传新画板时保留原 `body_canvas_path`，`clear_body_canvas=true` 时清空 |
 | 数据一致性 | ✅ 已完成 | 落库前经 `AssessmentService::sanitizeAssessmentData` 清洗围度/柔软度/体态标签，键名与 Web 端 Dot Notation 存储结构 100% 一致 |
+| 成效对比聚合 | ✅ 已完成 | `POST /api/v1/patients/{patientId}/assessments/compare`，入参 `assessment_ids`（2–5 条且均属于该客户），返回按评估日期升序的列头与 5 组行数据（基础体测/详细围度/柔软度评估/体态评估-侧面/体态评估-背面），含首尾差值、差值文本（如 `-5.00 cm` / `有变化` / `无变化`）与趋势标记（improved / worsened / changed / unchanged），复用 Web 端同一对比计算引擎 |
+| 评估字典补全 | ✅ 已完成 | `GET /api/v1/dictionaries/init` 的评估字典统一由 `AssessmentService::dictionary()` 派生，完整覆盖围度字段（键名/中文名/单位）、柔软度部位与选项、侧面 7 项与背面 7 项体态部位及各部位完整多选标签选项，避免移动端硬编码，且与 Web 表单定义零漂移 |
 | 权限控制 | ✅ 已完成 | 评估路由校验 `pad:assessments`；公用设备不开放已完成评估的硬删除接口 |
 
 ---

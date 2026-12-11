@@ -53,6 +53,7 @@ Route::prefix('v1')->group(function (): void {
             Route::get('assessments/{assessment}', [AssessmentController::class, 'show'])->name('api.v1.assessments.show');
             Route::get('patients/{patientId}/assessments', [AssessmentController::class, 'patientIndex'])->name('api.v1.patients.assessments.index');
             Route::post('patients/{patientId}/assessments', [AssessmentController::class, 'store'])->name('api.v1.patients.assessments.store');
+            Route::post('patients/{patientId}/assessments/compare', [AssessmentController::class, 'compare'])->name('api.v1.patients.assessments.compare');
             Route::put('assessments/{assessment}', [AssessmentController::class, 'update'])->name('api.v1.assessments.update');
             // 兼容 multipart 文件上传：POST 携带 _method=PUT（或直接 POST）走同一更新逻辑。
             Route::post('assessments/{assessment}', [AssessmentController::class, 'update'])->name('api.v1.assessments.update.multipart');

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Api\V1\CompareAssessmentRequest;
 use App\Http\Requests\Api\V1\StoreAssessmentRequest;
 use App\Http\Requests\Api\V1\UpdateAssessmentRequest;
 use App\Http\Resources\Api\V1\AssessmentResource;
@@ -122,6 +123,34 @@ class AssessmentController extends Controller
             (new AssessmentResource($assessment->load('patientProfile')))->resolve(),
             '评估记录更新成功'
         );
+    }
+
+    /**
+     * 康复成效对比聚合：同一客户 2–5 条评估记录，返回前端可直接渲染的分组对比数据。
+     */
+    public function compare(CompareAssessmentRequest $request, int $patientId): JsonResponse
+    {
+        PatientProfile::findOrFail($patientId);
+
+        $ids = array_values(array_unique(array_map('intval', $request->input('assessment_ids'))));
+
+        $records = PhysicalAssessment::query()
+            ->with('patientProfile')
+            ->where('patient_profile_id', $patientId)
+            ->whereIn('id', $ids)
+            ->get();
+
+        if ($records->count() !== count($ids)) {
+            return ApiResponse::error(422, '所选评估记录不全部属于该客户');
+        }
+
+        $result = $this->assessmentService->compare($records);
+
+        return ApiResponse::success([
+            'patient' => $result['patient'],
+            'columns' => $result['columns'],
+            'groups' => $result['groups'],
+        ]);
     }
 
     /**
