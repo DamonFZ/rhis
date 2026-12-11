@@ -94,7 +94,7 @@ class AppointmentController extends Controller
     private function normalizedData(AppointmentRequest $request, ?array $mergedData = null): array
     {
         $data = $mergedData ?? $request->validated();
-        $data['is_guest'] = (bool) ($data['is_guest'] ?? false);
+        $data['is_guest'] = filter_var($data['is_guest'] ?? false, FILTER_VALIDATE_BOOLEAN);
         $data['status'] = (int) ($data['status'] ?? Appointment::STATUS_BOOKED);
 
         if ($data['is_guest']) {

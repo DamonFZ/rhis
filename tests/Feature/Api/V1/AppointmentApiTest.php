@@ -136,6 +136,29 @@ class AppointmentApiTest extends Phase1ApiTestCase
         ])->assertStatus(422)
             ->assertJsonPath('data.errors.patient_profile_id.0', '会员预约必须选择客户档案');
 
+        $this->putJson('/api/v1/appointments/'.$appointment->id, [
+            'start_time' => '2026-12-14 10:30:00',
+        ])
+            ->assertStatus(422)
+            ->assertJsonPath('data.errors.end_time.0', '结束时间必须晚于开始时间');
+
+        $this->assertDatabaseHas('appointments', [
+            'id' => $appointment->id,
+            'start_time' => '2026-12-14 09:00:00',
+        ]);
+
+        $patient = PatientProfile::create(['patient_id' => 'P-API-2', 'name' => '周客户']);
+
+        $this->post('/api/v1/appointments/'.$appointment->id, [
+            '_method' => 'PUT',
+            'is_guest' => 'false',
+            'patient_profile_id' => $patient->id,
+        ], ['Accept' => 'application/json'])
+            ->assertOk()
+            ->assertJsonPath('data.is_guest', false)
+            ->assertJsonPath('data.guest_name', null)
+            ->assertJsonPath('data.client_name', '周客户');
+
         $this->patchJson('/api/v1/appointments/'.$appointment->id.'/status', [
             'status' => 99,
         ])->assertStatus(422);

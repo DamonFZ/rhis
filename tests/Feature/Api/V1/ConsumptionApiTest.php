@@ -120,6 +120,20 @@ class ConsumptionApiTest extends Phase1ApiTestCase
         $this->assertDatabaseCount('consumption_records', 0);
     }
 
+    public function test_array_signature_is_validation_error_instead_of_server_error(): void
+    {
+        $therapist = User::factory()->create();
+
+        $this->postJson('/api/v1/consumptions/anonymous', [
+            'therapist_ids' => [$therapist->id],
+            'signature' => ['unexpected'],
+        ])
+            ->assertStatus(422)
+            ->assertJsonPath('data.errors.signature.0', 'signature 必须是图片文件或 Base64 字符串');
+
+        $this->assertDatabaseCount('consumption_records', 0);
+    }
+
     public function test_consumption_list_filters_today_and_paginates(): void
     {
         $therapist = User::factory()->create();

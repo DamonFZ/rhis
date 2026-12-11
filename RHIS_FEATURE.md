@@ -565,7 +565,7 @@
 | 离职访问控制 | ✅ 已完成 | 已标记离职员工禁止登录；旧 Token 访问时返回 403 并删除当前 Token |
 | Pad 初始化字典 | ✅ 已完成 | `GET /api/v1/dictionaries/init` 返回未离职员工、启用套餐、生效活动及赠送规则、预约/消费枚举、体态评估字典 |
 | 评估键名对齐 | ✅ 已完成 | 7 个围度键、7 个柔软度键、14 个体态标签键及选项严格对齐现有 Filament 评估表单 |
-| 接口契约 | ✅ 已完成 | 请求/响应与评估 JSON 精确结构见 [RHIS_API_CONTRACT.md](docs/RHIS_API_CONTRACT.md)；后续接口变更必须同步更新 |
+| 接口契约 | ✅ 已完成 | Phase 0/1 全部接口的请求字段、响应示例、签名传输、分页与错误说明见 [RHIS_API_CONTRACT.md](docs/RHIS_API_CONTRACT.md)；后续接口变更必须同步更新 |
 
 ### 9.2 预约看板 API
 

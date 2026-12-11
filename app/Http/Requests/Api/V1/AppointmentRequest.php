@@ -13,6 +13,19 @@ class AppointmentRequest extends FormRequest
         return true;
     }
 
+    protected function prepareForValidation(): void
+    {
+        if ($this->has('is_guest')) {
+            $value = $this->input('is_guest');
+
+            if (is_string($value) && in_array(strtolower($value), ['true', 'false'], true)) {
+                $this->merge([
+                    'is_guest' => filter_var($value, FILTER_VALIDATE_BOOLEAN),
+                ]);
+            }
+        }
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -27,7 +40,7 @@ class AppointmentRequest extends FormRequest
             'patient_profile_id' => ['nullable', 'integer', 'exists:patient_profiles,id'],
             'therapist_id' => ['nullable', 'integer', 'exists:users,id'],
             'start_time' => [$required, 'date'],
-            'end_time' => [$required, 'date', 'after:start_time'],
+            'end_time' => [$required, 'date'],
             'remark' => ['nullable', 'string', 'max:5000'],
             'status' => ['sometimes', 'integer', Rule::in(array_keys(Appointment::STATUS_LABELS))],
         ];
@@ -51,6 +64,14 @@ class AppointmentRequest extends FormRequest
 
             if (! $isGuest && blank($patientProfileId)) {
                 $validator->errors()->add('patient_profile_id', '会员预约必须选择客户档案');
+            }
+
+            $appointment = $this->route('appointment');
+            $startTime = $this->input('start_time', $appointment?->start_time?->toDateTimeString());
+            $endTime = $this->input('end_time', $appointment?->end_time?->toDateTimeString());
+
+            if ($startTime && $endTime && strtotime((string) $endTime) <= strtotime((string) $startTime)) {
+                $validator->errors()->add('end_time', '结束时间必须晚于开始时间');
             }
         });
     }

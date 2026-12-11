@@ -1,8 +1,8 @@
 # RHIS Android Pad API 契约
 
-> 版本：Phase 0 / v1  
-> 更新日期：2026-12-10  
-> 适用端：门店共用 Android Pad（Flutter）  
+> 版本：Phase 1 / v1
+> 更新日期：2026-12-11
+> 适用端：门店共用 Android Pad（Flutter）
 > 维护规则：以后每新增、修改或废弃任何 `/api/v1` 接口，必须在同一次代码变更中同步更新本文档。
 
 ---
@@ -73,7 +73,7 @@ Token 来自登录响应的 `data.access_token`。Sanctum Token 只在创建时�
 | message | string | 成功提示，可能因接口不同而变化；客户端不应依赖固定文案做逻辑判断 |
 | data | object/array/null | 业务数据；无返回数据时为 `null` |
 
-HTTP 状态码与业务 `code`：成功通常为 `200`；登录成功也为 `200`，不是 `201`。
+HTTP 状态码与业务 `code`：查询、更新和登录成功为 `200`；Phase 1 的创建预约、新建客户、购卡、升级、会员划扣和体验开单为 `201`。客户端应以 HTTP 状态码和 `code=0` 共同判断成功。
 
 ### 2.2 错误响应
 
@@ -100,11 +100,25 @@ HTTP 状态码与业务 `code`：成功通常为 `200`；登录成功也为 `200
 | 429 | 请求过于频繁/超过登录限流 | 通常为 `null`；客户端按 `Retry-After` 退避 |
 | 500 | 服务器内部异常 | 通常为 `null`；生产环境不返回异常堆栈 |
 
-Phase 0 已对 `api/*` 的 401、403、404、405、422、429、500 做 JSON 处理，不返回 HTML 登录跳转；429 仍保留 Laravel 的 `Retry-After` 等限流响应头。
+已对 `api/*` 的 401、403、404、405、422、429、500 做 JSON 处理，不返回 HTML 登录跳转；429 仍保留 Laravel 的 `Retry-After` 等限流响应头。模型绑定不存在、套餐不属于客户均按 404 处理；会员套餐跨客户、余额不足等写单业务冲突在当前实现中返回 422，具体见各接口。
 
 ### 2.3 分页约定
 
-Phase 0 没有分页列表接口。后续分页接口沿用 Laravel 分页结构时，必须在对应接口章节明确 `current_page`、`per_page`、`total`、`last_page` 等字段，不能与普通数组混用。
+客户列表和消费流水列表使用：
+
+```json
+{
+  "list": [],
+  "pagination": {
+    "current_page": 1,
+    "per_page": 15,
+    "total": 0,
+    "last_page": 1
+  }
+}
+```
+
+`page` 从 1 开始；`last_page` 在无数据时可能为 1。预约看板为不分页数组，不能套用 `list` 包装。
 
 ---
 
@@ -129,7 +143,7 @@ pad:imaging
 - 提成报表、导出、用户与科室管理权限；
 - 任意 `*` 通配权限。
 
-Phase 0 的 `/auth/me`、`/auth/logout`、`/dictionaries/init` 只要求有效 Pad Token。后续业务接口必须分别使用对应 ability 中间件，例如预约接口使用 `ability:pad:appointments`。
+`/auth/me`、`/auth/logout`、`/dictionaries/init` 只要求有效 Pad Token。Phase 1 的预约、客户、消费接口分别使用 `ability:pad:appointments`、`ability:pad:patients`、`ability:pad:consumptions`。这里的 `ability` 表示“具备列出的任意一项权限即可访问该路由”，当前每条业务路由只传一项。
 
 Token 当前不设置固定过期时间（`expires_at=null`），属于长期设备 Token。员工被标记离职后禁止登录；其旧 Token 访问受保护接口时会返回 403，并删除当前 Token。`resigned_at` 非空即视为已离职，包括登记为未来离职日期的记录。
 
@@ -143,8 +157,20 @@ Token 当前不设置固定过期时间（`expires_at=null`），属于长期设
 | POST | `/auth/logout` | Bearer | 注销当前设备 Token |
 | GET | `/auth/me` | Bearer | 当前账号、设备及权限 |
 | GET | `/dictionaries/init` | Bearer | Pad 启动基础字典 |
+| GET | `/appointments` | `pad:appointments` | 预约看板列表 |
+| POST | `/appointments` | `pad:appointments` | 创建预约 |
+| PUT | `/appointments/{id}` | `pad:appointments` | 更新预约 |
+| PATCH | `/appointments/{id}/status` | `pad:appointments` | 快捷变更预约状态 |
+| GET | `/patients` | `pad:patients` | 客户分页搜索及套餐聚合 |
+| POST | `/patients` | `pad:patients` | 新建客户档案 |
+| GET | `/patients/{id}` | `pad:patients` | 客户详情、全部套餐及最近流水 |
+| POST | `/patients/{id}/packages/purchase` | `pad:patients` | 购买套餐 |
+| POST | `/patients/{id}/packages/{packageId}/upgrade` | `pad:patients` | 升级/续充套餐 |
+| GET | `/consumptions` | `pad:consumptions` | 消费/体验流水分页 |
+| POST | `/consumptions/deduct` | `pad:consumptions` | 会员快速划扣 |
+| POST | `/consumptions/anonymous` | `pad:consumptions` | 无档案体验开单 |
 
-以下路径均相对于 `/api/v1`。
+以下路径均相对于 `/api/v1`。除登录、注销、`me` 和初始化字典外，表中业务接口还要求 Token 具备对应 ability；缺少权限返回 403。
 
 ---
 
@@ -445,6 +471,518 @@ Token 当前不设置固定过期时间（`expires_at=null`），属于长期设
 
 ---
 
+## 4.5 预约看板 API
+
+所有预约接口要求 `pad:appointments`。
+
+### 4.5.1 预约列表
+
+`GET /appointments`
+
+#### Query 参数
+
+| 参数 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| start_date | date | 否 | 开始日期下限，`YYYY-MM-DD`，包含当天 00:00:00 |
+| end_date | date | 否 | 开始日期上限，包含当天 23:59:59；不得早于 start_date |
+| therapist_id | int | 否 | 康复师用户 ID，必须存在 |
+| status | int | 否 | `0` 已取消、`1` 已预约、`2` 已履约 |
+
+列表**不分页**，按 `start_time`、`id` 升序返回，`data` 为数组。
+
+```http
+GET /api/v1/appointments?start_date=2026-12-11&end_date=2026-12-11&therapist_id=7&status=1
+Authorization: Bearer <token>
+```
+
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": [
+    {
+      "id": 31,
+      "patient_profile_id": null,
+      "client_name": "赵散客 (无档案)",
+      "is_guest": true,
+      "guest_name": "赵散客",
+      "therapist_id": 7,
+      "therapist": {
+        "id": 7,
+        "name": "王康复师",
+        "username": "wang",
+        "position": "康复师"
+      },
+      "start_time": "2026-12-11T09:00:00+08:00",
+      "end_time": "2026-12-11T10:00:00+08:00",
+      "status": 1,
+      "status_label": "已预约",
+      "remark": "首次到店",
+      "created_at": "2026-12-10T15:00:00+08:00",
+      "updated_at": "2026-12-10T15:00:00+08:00"
+    }
+  ]
+}
+```
+
+会员预约的 `client_name` 为客户姓名，不追加“(无档案)”；`therapist_id` 和 `therapist` 均可为 `null`。
+
+### 4.5.2 创建预约
+
+`POST /appointments`，成功 `201`。
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| is_guest | bool | 是 | `true` 为无档案预约，`false` 为会员预约 |
+| guest_name | string | 条件必填 | `is_guest=true` 时必填，最长 255 |
+| patient_profile_id | int | 条件必填 | `is_guest=false` 时必填，客户必须存在 |
+| therapist_id | int/null | 否 | 康复师用户 ID |
+| start_time | datetime | 是 | 可被 `strtotime` 解析的日期时间，建议 ISO 8601 或 `Y-m-d H:i:s` |
+| end_time | datetime | 是 | 必须晚于 start_time |
+| status | int | 否 | 默认 `1`；只能为 0、1、2 |
+| remark | string/null | 否 | 最长 5000 |
+
+```json
+{
+  "is_guest": true,
+  "guest_name": "赵散客",
+  "therapist_id": 7,
+  "start_time": "2026-12-11 09:00:00",
+  "end_time": "2026-12-11 10:00:00",
+  "remark": "首次到店"
+}
+```
+
+服务端会将散客的 `patient_profile_id` 置为 `null`，将会员的 `guest_name` 置为 `null`。未传 `status` 时显式保存为 `1`。响应 `data` 为单个预约对象，结构同列表项。
+
+### 4.5.3 更新预约
+
+`PUT /appointments/{id}`，成功 `200`。
+
+支持只提交需要修改的字段；未提交字段沿用原预约。若切换会员/散客类型，必须同时提供新类型所需的 `patient_profile_id` 或 `guest_name`。例如：
+
+```json
+{
+  "is_guest": false,
+  "patient_profile_id": 12,
+  "guest_name": null
+}
+```
+
+时间字段若提交，仍须满足结束时间晚于开始时间（与原值合并后校验）。资源不存在返回 404；参数错误返回 422。
+
+### 4.5.4 快捷状态流转
+
+`PATCH /appointments/{id}/status`，成功 `200`。
+
+```json
+{ "status": 2 }
+```
+
+| status | 含义 |
+| --- | --- |
+| 0 | 已取消 |
+| 1 | 已预约 |
+| 2 | 已履约 |
+
+响应为更新后的预约对象。Phase 1 不限制状态流转方向，例如已取消可直接改回已预约；客户端应按业务需要二次确认。
+
+#### 校验错误示例
+
+```json
+{
+  "code": 422,
+  "message": "请求参数校验失败",
+  "data": {
+    "errors": {
+      "guest_name": ["无档案预约必须填写散客姓名"],
+      "end_time": ["结束时间必须晚于开始时间"]
+    }
+  }
+}
+```
+
+更新接口按“提交字段 + 原记录”合并后校验客户/散客条件和起止时间，因此只延后 `start_time` 导致不满足结束时间时同样返回 422。`is_guest` 支持 JSON 布尔；multipart 表单可传 `true`/`false`、`1`/`0`。
+
+---
+
+## 4.6 客户档案、套餐与购卡升级 API
+
+所有接口要求 `pad:patients`。不提供删除客户或删除客户套餐接口。
+
+### 4.6.1 客户列表与聚合
+
+`GET /patients`
+
+| Query 参数 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| keyword | string | 否 | 模糊匹配姓名、电话、客户编号；最多 100 字符，`%`/`_` 按普通字符处理 |
+| page | int | 否 | 默认 1 |
+| per_page | int | 否 | 默认 15，范围 1–100 |
+
+```http
+GET /api/v1/patients?keyword=13800138000&page=1&per_page=15
+```
+
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "list": [
+      {
+        "id": 12,
+        "patient_id": "LS202612110042",
+        "name": "张客户",
+        "phone": "13800138000",
+        "join_date": "2026-12-11",
+        "membership_no": null,
+        "initial_symptoms": "腰部不适",
+        "active_packages": [
+          {
+            "id": 55,
+            "package_code": "A001",
+            "package_name": "十次康复卡",
+            "package_type": "疗程卡",
+            "total_sessions": 12,
+            "remaining_sessions": 8,
+            "used_sessions": 4,
+            "price": "1000.00",
+            "original_price": "1200.00",
+            "average_price": "83.33",
+            "status": "active",
+            "is_active": true,
+            "purchase_date": "2026-12-01",
+            "expiry_date": null,
+            "is_permanent": true,
+            "salesperson_id": 7,
+            "sales_type": 1,
+            "sales_commission": "30.00",
+            "sales_employees": [],
+            "created_at": "2026-12-01T10:00:00+08:00"
+          }
+        ],
+        "active_package_count": 1,
+        "total_remaining_sessions": 8,
+        "last_treatment_date": "2026-12-10"
+      }
+    ],
+    "pagination": {
+      "current_page": 1,
+      "per_page": 15,
+      "total": 1,
+      "last_page": 1
+    }
+  }
+}
+```
+
+有效套餐与 Web 模型口径一致：`status=active`、`remaining_sessions>0`，且 `expiry_date` 为 `null` 或不早于今天。`last_treatment_date` 取该客户消费记录的最大康复日期，没有记录时为 `null`。
+
+### 4.6.2 新建客户
+
+`POST /patients`，成功 `201`。
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| name | string | 是 | 姓名，最长 255 |
+| patient_id | string | 否 | 客户编号；不传时由后端生成，传则必须唯一 |
+| phone | string | 否 | 电话，最长 255；建议按字符串提交，避免丢失前导 0 或被科学计数法转换 |
+| join_date | date | 否 | `YYYY-MM-DD`，默认今天 |
+| membership_no | string | 否 | 会员号 |
+| initial_symptoms | string | 否 | 初始症状，最长 10000 |
+
+```json
+{
+  "name": "新客户",
+  "phone": "13700137000",
+  "initial_symptoms": "腰部不适"
+}
+```
+
+未传 `patient_id` 时生成 `LS + YYYYMMDD + 4位随机数字`，唯一性冲突会重试；极端情况下追加时间戳与随机串。它不改变历史客户编号，也不声称与旧 `LSJK`/`LSKF` 编号规则相同。
+
+响应 `data` 为客户摘要对象（含空 `active_packages`、0 统计字段），不是 `{patient: ...}` 包装。客户编号重复返回 422，`data.errors.patient_id` 给出错误。
+
+### 4.6.3 客户详情
+
+`GET /patients/{id}`，成功 `200`。
+
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "patient": {
+      "id": 12,
+      "patient_id": "LS202612110042",
+      "name": "张客户",
+      "phone": "13800138000",
+      "join_date": "2026-12-11",
+      "membership_no": null,
+      "initial_symptoms": "腰部不适",
+      "active_package_count": 1,
+      "total_remaining_sessions": 8,
+      "last_treatment_date": "2026-12-10"
+    },
+    "packages": [],
+    "recent_consumptions": []
+  }
+}
+```
+
+- `packages`：该客户全部套餐，按 ID 倒序，含已用完、已过期、已升级记录；每项结构同 4.6.1 的套餐对象，`is_active` 标明当前是否有效，并返回 `sales_employees` 分成明细。
+- `recent_consumptions`：按 `treatment_date`、`id` 倒序的最近 20 条消费记录，结构同 4.7 的流水对象。
+- 客户不存在返回 404。
+
+### 4.6.4 购买套餐
+
+`POST /patients/{id}/packages/purchase`，成功 `201`。
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| rehab_package_id | int | 是 | 启用中的康复套餐字典 ID |
+| sales_employee_ids | int[] | 是 | 至少 1 名销售员工，不可重复；完整写入分成中间表 |
+| sales_type | int | 是 | `1` 自主开发、`2` 康复续卡、`3` 协助开单 |
+| purchase_date | date | 否 | `YYYY-MM-DD`，默认今天；会作为资产购买日期 |
+
+```json
+{
+  "rehab_package_id": 1,
+  "sales_employee_ids": [7, 8],
+  "sales_type": 1
+}
+```
+
+处理口径：
+
+- 总次数 = 套餐基础次数 + 当前生效活动的 `extra_count`；同一套餐命中多个活动时沿用 `Campaign::getActiveExtraCountForPackage()` 的现有选择逻辑。
+- 销售提成基数 = 康复套餐字典价格；比例取当前 `commission_settings`，多人平均平分，每人分成保留两位小数。
+- 固定 `valid_end_date` 优先；否则按 `validity_days + extension_days` 计算。**Pad 购卡时两者合计为 0 天且没有固定结束日期，`expiry_date=null`（永久有效）**。此规则只对显式传 `zero_validity_as_permanent=true` 的 Pad 调用启用，Web 原快捷购买行为不变。
+- 响应 `data` 为新客户套餐对象，结构同 4.6.1，并含 `sales_employees`。
+
+### 4.6.5 升级/续充套餐
+
+`POST /patients/{id}/packages/{packageId}/upgrade`，成功 `201`。
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| rehab_package_id | int | 是 | 新套餐字典 ID，必须启用 |
+| sales_employee_ids | int[] | 是 | 至少 1 名升单销售，平分提成 |
+| sales_type | int | 是 | 1/2/3 |
+| used_sessions | int | 否 | 原套餐已结转次数，≥0；默认 `原 total_sessions - 原 remaining_sessions` |
+| diff | decimal | 否 | 提成基数/补差价，≥0；默认 `max(0, 新套餐 price - 原套餐 price)` |
+
+```json
+{
+  "rehab_package_id": 3,
+  "sales_employee_ids": [7, 8],
+  "sales_type": 2,
+  "used_sessions": 6,
+  "diff": 1000
+}
+```
+
+处理结果：
+
+- 原套餐置为 `upgraded`、剩余次数置 0；新资产总次数 = 原总次数 + 新套餐基础次数 + 活动赠送；剩余 = 原剩余 + 新套餐次数（含赠送）- `used_sessions`，最小为 0。
+- 原到期日未过期时，在原到期日上顺延新套餐有效天数；已过期则从今天起算。Pad 在新套餐总有效天数为 0 且没有可顺延的未来到期日时写 `null`（永久）。
+- `used_sessions>0` 时生成一条 `deducted_sessions=0` 的系统结转流水，不重复扣减新资产。
+- `{packageId}` 不属于路径中的 `{id}` 客户时返回 404；参数错误 422。
+- 响应 `data` 为新套餐对象。
+
+---
+
+## 4.7 快速划扣、体验开单与签名 API
+
+所有接口要求 `pad:consumptions`。
+
+### 4.7.1 签名传输约定
+
+两种写单接口的 `signature` 均可选：
+
+1. **multipart/form-data 文件上传**：字段名 `signature`，文件必须是真实 PNG 或 WebP，最大 5 MB。其他普通字段以表单文本提交；`therapist_ids[]` 可重复传多个。
+2. **JSON Base64 字符串**：支持 `data:image/png;base64,...`、`data:image/webp;base64,...`，也支持不带 Data URL 前缀的纯 Base64。编码后字符串最大约 7 MB，解码后图片最大 5 MB。
+
+服务端按真实图片内容识别类型并保存扩展名，目录为：
+
+```text
+storage/app/public/signatures/Y-m-d/<uuid>.png|webp
+```
+
+其中日期是**服务器接收/保存日期**，不是 `treatment_date`。数据库只保存相对路径 `signatures/Y-m-d/<uuid>.png`，响应同时给出：
+
+```json
+{
+  "customer_signature_path": "signatures/2026-12-11/9f4b0c8e.png",
+  "customer_signature_url": "https://<域名>/storage/signatures/2026-12-11/9f4b0c8e.png"
+}
+```
+
+当前签名图片通过 public storage 直接访问，不附加 Sanctum Header；部署时需执行 `php artisan storage:link` 并确保 Web 服务器可访问 `public/storage`。无效图片返回 422，`data.errors.signature` 为字段错误；扣次失败时不会保留孤儿签名文件。`signature` 不能传对象或数组。
+
+### 4.7.2 会员快速划扣
+
+`POST /consumptions/deduct`，成功 `201`。支持 JSON 或 multipart。
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| patient_profile_id | int | 是 | 客户 ID |
+| patient_package_id | int | 是 | 该客户名下的套餐资产 ID |
+| deducted_sessions | int | 否 | 默认 1，必须 ≥1，最大 10000 |
+| therapist_ids | int[] | 是 | 至少 1 名康复师，不可重复 |
+| treatment_date | date | 否 | 默认今天，`YYYY-MM-DD` |
+| treatment_content | string | 否 | 康复内容/备注，最长 10000 |
+| signature | file/string | 否 | 客户签名，见 4.7.1 |
+
+```json
+{
+  "patient_profile_id": 12,
+  "patient_package_id": 55,
+  "deducted_sessions": 2,
+  "therapist_ids": [7, 8],
+  "treatment_date": "2026-12-11",
+  "treatment_content": "腰部康复",
+  "signature": "data:image/png;base64,iVBORw0KGgo..."
+}
+```
+
+事务内锁定套餐并严格校验余额，不允许超额扣减。扣至 0 时套餐自动变为 `completed`。服务提成总额 = 当前全局单次服务提成 × 实际扣减次数，再由所选康复师平均平分；例如单次 15 元、扣 2 次、2 名康复师，则每人 15 元。该口径与客户列表“快速划扣”Web 入口一致，但与详情关联管理器按人数分摊“单次提成”的历史入口不同，Pad 不混用两种口径。
+
+成功响应：
+
+```json
+{
+  "code": 0,
+  "message": "划扣成功",
+  "data": {
+    "record": {
+      "id": 901,
+      "patient_profile_id": 12,
+      "patient_name": "张客户",
+      "is_anonymous": false,
+      "source_type": 0,
+      "amount": null,
+      "patient_package_id": 55,
+      "package_name": "十次康复卡",
+      "deducted_sessions": 2,
+      "remaining_sessions": 6,
+      "treatment_date": "2026-12-11",
+      "treatment_content": "腰部康复",
+      "customer_signature_path": "signatures/2026-12-11/9f4b0c8e.png",
+      "customer_signature_url": "https://<域名>/storage/signatures/2026-12-11/9f4b0c8e.png",
+      "therapists": [
+        { "id": 7, "name": "王康复师", "commission_amount": "15.00" },
+        { "id": 8, "name": "李康复师", "commission_amount": "15.00" }
+      ],
+      "created_at": "2026-12-11T14:00:00+08:00"
+    },
+    "patient_package": {
+      "id": 55,
+      "remaining_sessions": 6,
+      "status": "active"
+    }
+  }
+}
+```
+
+常见业务错误：
+
+| HTTP/code | 字段 | 场景 |
+| --- | --- | --- |
+| 422 | `deducted_sessions` | 次数不足、次数不是正整数 |
+| 422 | `patient_package_id` | 套餐不属于该客户 |
+| 422 | `patient_profile_id` / `patient_package_id` | ID 不存在 |
+| 422 | `therapist_ids` | 未选、重复或员工不存在 |
+| 422 | `signature` | 图片格式、内容、大小或类型不合法 |
+
+### 4.7.3 无档案体验开单
+
+`POST /consumptions/anonymous`，成功 `201`。
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| amount | decimal | 否 | 默认 `0`，允许 0 元，不能为负，最大 `99999999.99` |
+| therapist_ids | int[] | 是 | 至少 1 名康复师，平分服务提成 |
+| treatment_date | date | 否 | 默认今天 |
+| treatment_content | string | 否 | 体验内容/备注 |
+| signature | file/string | 否 | 客户签名 |
+
+```json
+{
+  "amount": 0,
+  "therapist_ids": [7, 8],
+  "treatment_date": "2026-12-11",
+  "treatment_content": "首次体验",
+  "signature": null
+}
+```
+
+服务端强制：
+
+- `is_anonymous=true`；
+- `source_type=1`（体验）；
+- `patient_profile_id=null`、`patient_package_id=null`；
+- `package_name=单次体验`、`deducted_sessions=1`、`remaining_sessions=0`。
+
+响应 `data` 直接是流水对象（不像会员划扣那样包含 `record` 和 `patient_package` 包装），结构同 4.7.2 的 `data.record`。
+
+### 4.7.4 消费/体验流水列表
+
+`GET /consumptions`
+
+| 参数 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| treatment_date | date | 否 | 指定康复日期；与区间参数同时传时同时生效 |
+| start_date | date | 否 | 康复日期下限 |
+| end_date | date | 否 | 康复日期上限，不得早于 start_date |
+| source_type | int | 否 | `0` 会员、`1` 体验 |
+| patient_profile_id | int | 否 | 按客户筛选 |
+| page | int | 否 | 默认 1 |
+| per_page | int | 否 | 默认 20，最大 100 |
+
+按 `treatment_date`、`id` 倒序分页。
+
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "list": [
+      {
+        "id": 902,
+        "patient_profile_id": null,
+        "patient_name": null,
+        "is_anonymous": true,
+        "source_type": 1,
+        "amount": "0.00",
+        "patient_package_id": null,
+        "package_name": "单次体验",
+        "deducted_sessions": 1,
+        "remaining_sessions": 0,
+        "treatment_date": "2026-12-11",
+        "treatment_content": "首次体验",
+        "customer_signature_path": null,
+        "customer_signature_url": null,
+        "therapists": [
+          { "id": 7, "name": "王康复师", "commission_amount": "7.50" },
+          { "id": 8, "name": "李康复师", "commission_amount": "7.50" }
+        ],
+        "created_at": "2026-12-11T15:00:00+08:00"
+      }
+    ],
+    "pagination": {
+      "current_page": 1,
+      "per_page": 20,
+      "total": 1,
+      "last_page": 1
+    }
+  }
+}
+```
+
+---
+
 ## 5. 体态评估 JSON 精确结构
 
 来源：
@@ -620,21 +1158,21 @@ Map<String, String?> circumference; // 输入框可直接保存文本
 3. 对象可能缺少某个历史键；读取时按标准键补 `null`（围度/柔软度）或 `[]`（体态标签）。
 4. 围度必须兼容字符串；如未来后端开放数值写入，客户端读取时也应兼容 JSON number，但当前真实存储以字符串为准。
 5. `posture_tags` 不得按字符串解析；`flexibility` 不得按数组解析。
-6. 提交评估 API 尚未在 Phase 0 实现。未来提交时应保持上述对象结构，不要提交成扁平字段、JSON 字符串或把多选数组改成逗号分隔文本。
+6. 提交评估 API 尚未实现。未来提交时应保持上述对象结构，不要提交成扁平字段、JSON 字符串或把多选数组改成逗号分隔文本。
 
 ---
 
-## 6. Phase 0 未提供的接口
+## 6. 尚未提供的接口
 
 以下能力尚未开放，Flutter 不得根据数据库表名自行假定路径：
 
-- 客户搜索、详情、建档、改档；
-- 套餐购买、升级、客户套餐列表；
-- 划扣、散客/体验开单、消费记录列表；
-- 预约列表、创建、修改、取消、履约；
+- 客户改档、删除客户；
+- 删除或单独修改客户套餐；
+- 修改/删除消费流水、删除签名；
 - 评估列表、详情、创建、更新、对比；
 - 影像上传、列表与康复记录；
-- 提成报表、导出、系统设置、删除操作。
+- 提成报表、导出、系统设置；
+- 预约及其他业务资源的删除接口（取消预约请使用状态 `0`）。
 
 后续开放时必须补充：请求方法与路径、所需 ability、请求字段及校验、响应示例、错误场景、事务与幂等要求，并更新本文件。
 
@@ -645,3 +1183,4 @@ Map<String, String?> circumference; // 输入框可直接保存文本
 | 日期 | 版本 | 变更 |
 | --- | --- | --- |
 | 2026-12-10 | Phase 0 / v1 | 新增登录、注销、当前用户、初始化字典；记录评估三个 JSON 字段的真实结构 |
+| 2026-12-11 | Phase 1 / v1 | 新增预约、客户多套餐聚合、建档、购卡/升级、划扣、体验开单、流水及 PNG/WebP 签名上传契约；补充 201、分页、0 天永久有效、客户编号和多人提成口径 |

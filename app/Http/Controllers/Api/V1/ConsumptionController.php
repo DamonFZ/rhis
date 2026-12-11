@@ -31,6 +31,7 @@ class ConsumptionController extends Controller
             'end_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:start_date'],
             'source_type' => ['nullable', 'integer', 'in:0,1'],
             'patient_profile_id' => ['nullable', 'integer', 'exists:patient_profiles,id'],
+            'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
 
@@ -70,12 +71,15 @@ class ConsumptionController extends Controller
     {
         $patient = PatientProfile::findOrFail($request->integer('patient_profile_id'));
         $package = PatientPackage::findOrFail($request->integer('patient_package_id'));
-        $signaturePath = null;
 
         try {
-            $record = DB::transaction(function () use ($request, $patient, $package, &$signaturePath): ConsumptionRecord {
-                $signaturePath = SignatureStorage::store($request->file('signature') ?? $request->input('signature'));
+            $signaturePath = SignatureStorage::store($request->file('signature') ?? $request->input('signature'));
+        } catch (InvalidArgumentException $exception) {
+            return $this->signatureValidationError($exception->getMessage());
+        }
 
+        try {
+            $record = DB::transaction(function () use ($request, $patient, $package, $signaturePath): ConsumptionRecord {
                 $record = $this->consumptionService->deductPackage(
                     $patient,
                     $package,
@@ -96,12 +100,6 @@ class ConsumptionController extends Controller
 
                 return $record;
             });
-        } catch (InvalidArgumentException $exception) {
-            $this->deleteSignature($signaturePath);
-
-            return ApiResponse::error(422, $exception->getMessage(), [
-                'errors' => ['signature' => [$exception->getMessage()]],
-            ]);
         } catch (Throwable $exception) {
             $this->deleteSignature($signaturePath);
 
@@ -141,12 +139,14 @@ class ConsumptionController extends Controller
 
     public function anonymous(AnonymousConsumptionRequest $request): JsonResponse
     {
-        $signaturePath = null;
+        try {
+            $signaturePath = SignatureStorage::store($request->file('signature') ?? $request->input('signature'));
+        } catch (InvalidArgumentException $exception) {
+            return $this->signatureValidationError($exception->getMessage());
+        }
 
         try {
-            $record = DB::transaction(function () use ($request, &$signaturePath): ConsumptionRecord {
-                $signaturePath = SignatureStorage::store($request->file('signature') ?? $request->input('signature'));
-
+            $record = DB::transaction(function () use ($request, $signaturePath): ConsumptionRecord {
                 $record = $this->consumptionService->createAnonymousTrial([
                     'amount' => $request->input('amount', 0),
                     'treatment_date' => $request->input('treatment_date', now()->toDateString()),
@@ -159,12 +159,6 @@ class ConsumptionController extends Controller
 
                 return $record;
             });
-        } catch (InvalidArgumentException $exception) {
-            $this->deleteSignature($signaturePath);
-
-            return ApiResponse::error(422, $exception->getMessage(), [
-                'errors' => ['signature' => [$exception->getMessage()]],
-            ]);
         } catch (Throwable $exception) {
             $this->deleteSignature($signaturePath);
             throw $exception;
@@ -177,6 +171,13 @@ class ConsumptionController extends Controller
             '体验开单成功',
             201
         );
+    }
+
+    private function signatureValidationError(string $message): JsonResponse
+    {
+        return ApiResponse::error(422, $message, [
+            'errors' => ['signature' => [$message]],
+        ]);
     }
 
     private function deleteSignature(?string $path): void

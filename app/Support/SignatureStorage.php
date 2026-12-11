@@ -14,10 +14,14 @@ class SignatureStorage
     /**
      * 支持上传文件或 data:image/png;base64 / data:image/webp;base64 / 纯 Base64。
      */
-    public static function store(UploadedFile|string|null $signature): ?string
+    public static function store(mixed $signature): ?string
     {
         if ($signature === null || $signature === '') {
             return null;
+        }
+
+        if (! $signature instanceof UploadedFile && ! is_string($signature)) {
+            throw new InvalidArgumentException('signature 必须是图片文件或 Base64 字符串');
         }
 
         if ($signature instanceof UploadedFile) {
@@ -43,7 +47,7 @@ class SignatureStorage
                 throw new InvalidArgumentException('签名 Base64 内容过大');
             }
 
-            $extension = self::extensionFromBase64($signature);
+            $declaredExtension = self::extensionFromBase64($signature);
             $contents = self::decodeBase64($signature);
 
             if ($contents === false || strlen($contents) > self::MAX_BYTES) {
@@ -51,7 +55,9 @@ class SignatureStorage
             }
         }
 
-        if (! self::isSupportedImage($contents, $extension)) {
+        $extension = self::detectImageExtension($contents);
+
+        if ($extension === null || (isset($declaredExtension) && $declaredExtension !== $extension)) {
             throw new InvalidArgumentException('签名文件不是有效的 PNG 或 WebP 图片');
         }
 
@@ -62,13 +68,17 @@ class SignatureStorage
         return $path;
     }
 
-    private static function extensionFromBase64(string $value): string
+    private static function extensionFromBase64(string $value): ?string
     {
-        if (preg_match('/^data:image\/(png|webp);base64,/i', $value, $matches) === 1) {
-            return strtolower($matches[1]);
+        if (preg_match('/^data:([^;,]+);base64,/i', $value, $matches) !== 1) {
+            return null;
         }
 
-        return 'png';
+        return match (strtolower($matches[1])) {
+            'image/png' => 'png',
+            'image/webp' => 'webp',
+            default => 'unsupported',
+        };
     }
 
     private static function decodeBase64(string $value): string|false
@@ -83,16 +93,14 @@ class SignatureStorage
         return base64_decode($value, true);
     }
 
-    private static function isSupportedImage(string $contents, string $extension): bool
+    private static function detectImageExtension(string $contents): ?string
     {
         $imageInfo = @getimagesizefromstring($contents);
 
-        if ($imageInfo === false) {
-            return false;
-        }
-
-        $expectedType = $extension === 'png' ? IMAGETYPE_PNG : IMAGETYPE_WEBP;
-
-        return ($imageInfo[2] ?? null) === $expectedType;
+        return match ($imageInfo[2] ?? null) {
+            IMAGETYPE_PNG => 'png',
+            IMAGETYPE_WEBP => 'webp',
+            default => null,
+        };
     }
 }
