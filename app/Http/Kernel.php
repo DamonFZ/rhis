@@ -68,5 +68,7 @@ class Kernel extends HttpKernel
         'wechat.oauth' => \Overtrue\LaravelWeChat\Middleware\OAuthAuthenticate::class,
         'wechat.proxy.auth' => \App\Http\Middleware\WeChatProxyAuth::class,
         'active.user' => \App\Http\Middleware\EnsureActiveUser::class,
+        'abilities' => \Laravel\Sanctum\Http\Middleware\CheckAbilities::class,
+        'ability' => \Laravel\Sanctum\Http\Middleware\CheckForAnyAbility::class,
     ];
 }

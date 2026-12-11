@@ -567,6 +567,16 @@
 | 评估键名对齐 | ✅ 已完成 | 7 个围度键、7 个柔软度键、14 个体态标签键及选项严格对齐现有 Filament 评估表单 |
 | 接口契约 | ✅ 已完成 | 请求/响应与评估 JSON 精确结构见 [RHIS_API_CONTRACT.md](docs/RHIS_API_CONTRACT.md)；后续接口变更必须同步更新 |
 
+### 9.2 预约看板 API
+
+| 功能点 | 状态 | 说明 |
+| ------ | ---- | ---- |
+| 预约列表 | ✅ 已完成 | `GET /api/v1/appointments`，支持开始/结束日期、康复师、状态筛选，按开始时间升序 |
+| 新建/修改预约 | ✅ 已完成 | `POST/PUT /api/v1/appointments[/{id}]`，复用 `AppointmentService`，严格兼容会员与无档案散客 |
+| 状态流转 | ✅ 已完成 | `PATCH /api/v1/appointments/{id}/status`，支持已预约、已履约、已取消 |
+| 权限控制 | ✅ 已完成 | 预约路由校验 `pad:appointments`，无权限返回标准 403 JSON |
+| 统一展示 | ✅ 已完成 | 返回规范化 `client_name`、`is_guest`、`guest_name`、客户 ID、康复师对象和状态文案 |
+
 ---
 
 ## 已移除功能
