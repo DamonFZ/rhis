@@ -84,6 +84,29 @@ class CoreBusinessServiceTest extends TestCase
         ]);
     }
 
+    public function test_zero_validity_is_permanent_only_when_explicitly_requested(): void
+    {
+        $rehabPackage = $this->createRehabPackage([
+            'package_code' => 'RP-ZERO-DAYS',
+            'validity_days' => 0,
+            'extension_days' => 0,
+        ]);
+        $service = app(PackageService::class);
+
+        $webPackage = $service->purchase($this->patient, $rehabPackage, [
+            'salesperson_ids' => [],
+            'sales_type' => 1,
+        ]);
+        $this->assertSame(now()->toDateString(), $webPackage->expiry_date?->toDateString());
+
+        $padPackage = $service->purchase($this->patient, $rehabPackage, [
+            'salesperson_ids' => [],
+            'sales_type' => 1,
+            'zero_validity_as_permanent' => true,
+        ]);
+        $this->assertNull($padPackage->expiry_date);
+    }
+
     public function test_strict_deduct_completes_package_and_splits_service_commission(): void
     {
         $package = $this->patient->patientPackages()->create([

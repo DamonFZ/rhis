@@ -577,6 +577,18 @@
 | 权限控制 | ✅ 已完成 | 预约路由校验 `pad:appointments`，无权限返回标准 403 JSON |
 | 统一展示 | ✅ 已完成 | 返回规范化 `client_name`、`is_guest`、`guest_name`、客户 ID、康复师对象和状态文案 |
 
+### 9.3 客户档案、套餐聚合与购卡升级 API
+
+| 功能点 | 状态 | 说明 |
+| ------ | ---- | ---- |
+| 客户分页搜索 | ✅ 已完成 | `GET /api/v1/patients`，按姓名、电话、客户编号模糊搜索，默认每页 15 条 |
+| 有效套餐聚合 | ✅ 已完成 | 列表返回 `active_packages`、有效套餐数和剩余总次数，复用 `activePackages()` 判定，避免 N+1 |
+| 新建客户 | ✅ 已完成 | `POST /api/v1/patients`；可传手工客户编号，未传时生成 `LS+YYYYMMDD+4位序列` 并做唯一重试 |
+| 客户详情 | ✅ 已完成 | 返回基本资料、全部套餐及 `is_active`、最近 20 条消费记录；不删除历史套餐 |
+| Pad 购卡 | ✅ 已完成 | `POST /api/v1/patients/{id}/packages/purchase`，复用 `PackageService` 的活动赠送、固定到期日、多销售平分逻辑；Pad 明确将 0 天有效期视为永久 |
+| Pad 升级/续充 | ✅ 已完成 | `POST /api/v1/patients/{id}/packages/{packageId}/upgrade`，复用次数累计、结转、活动、到期顺延及销售分成逻辑，并校验套餐归属 |
+| 权限控制 | ✅ 已完成 | 客户与购卡/升级路由校验 `pad:patients`，不提供删除客户或删除套餐接口 |
+
 ---
 
 ## 已移除功能

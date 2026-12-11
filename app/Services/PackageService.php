@@ -32,9 +32,7 @@ class PackageService
             $salesType = (int) ($data['sales_type'] ?? 0);
             $totalCommission = $this->calculateSalesCommission((float) $rehabPackage->price, $salesType);
 
-            $expiryDate = $rehabPackage->valid_end_date
-                ? $rehabPackage->valid_end_date
-                : now()->addDays($rehabPackage->validity_days + $rehabPackage->extension_days);
+            $expiryDate = $this->resolveExpiryDate($rehabPackage, null, $data);
 
             $package = PatientPackage::create([
                 'patient_profile_id' => $patient->id,
@@ -124,13 +122,7 @@ class PackageService
             $newRemaining = max(0, $oldRemaining + $newPackageSessions - $usedSessions);
             $totalDays = ($newRehabPackage->validity_days ?? 0) + ($newRehabPackage->extension_days ?? 0);
 
-            if ($newRehabPackage->valid_end_date) {
-                $expiryDate = $newRehabPackage->valid_end_date;
-            } elseif ($oldExpiry && $oldExpiry->isFuture()) {
-                $expiryDate = $oldExpiry->copy()->addDays($totalDays);
-            } else {
-                $expiryDate = now()->addDays($totalDays);
-            }
+            $expiryDate = $this->resolveUpgradeExpiryDate($newRehabPackage, $oldExpiry, $totalDays, $data);
 
             $employeeIds = $this->normalizeEmployeeIds($data['sales_ids'] ?? []);
             $salesType = (int) ($data['sales_type'] ?? 0);
@@ -211,6 +203,52 @@ class PackageService
         ];
 
         return $baseAmount * ($rates[$salesType] ?? 0.03);
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private function resolveExpiryDate(RehabPackage $rehabPackage, ?Carbon $oldExpiry, array $data): ?Carbon
+    {
+        if ($rehabPackage->valid_end_date) {
+            return $rehabPackage->valid_end_date;
+        }
+
+        $totalDays = $rehabPackage->validity_days + $rehabPackage->extension_days;
+
+        if (($data['zero_validity_as_permanent'] ?? false) && $totalDays === 0) {
+            return null;
+        }
+
+        return now()->addDays($totalDays);
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private function resolveUpgradeExpiryDate(
+        RehabPackage $rehabPackage,
+        ?Carbon $oldExpiry,
+        int $totalDays,
+        array $data
+    ): ?Carbon {
+        if ($rehabPackage->valid_end_date) {
+            return $rehabPackage->valid_end_date;
+        }
+
+        if (($data['zero_validity_as_permanent'] ?? false) && $totalDays === 0 && (! $oldExpiry || ! $oldExpiry->isFuture())) {
+            return null;
+        }
+
+        if ($oldExpiry && $oldExpiry->isFuture()) {
+            return $oldExpiry->copy()->addDays($totalDays);
+        }
+
+        if (($data['zero_validity_as_permanent'] ?? false) && $totalDays === 0) {
+            return null;
+        }
+
+        return now()->addDays($totalDays);
     }
 
     /**

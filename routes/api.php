@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\V1\AppointmentController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\DictionaryController;
+use App\Http\Controllers\Api\V1\PatientController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -29,6 +30,14 @@ Route::prefix('v1')->group(function (): void {
             Route::post('appointments', [AppointmentController::class, 'store'])->name('api.v1.appointments.store');
             Route::put('appointments/{appointment}', [AppointmentController::class, 'update'])->name('api.v1.appointments.update');
             Route::patch('appointments/{appointment}/status', [AppointmentController::class, 'updateStatus'])->name('api.v1.appointments.status');
+        });
+
+        Route::middleware('ability:pad:patients')->group(function (): void {
+            Route::get('patients', [PatientController::class, 'index'])->name('api.v1.patients.index');
+            Route::post('patients', [PatientController::class, 'store'])->name('api.v1.patients.store');
+            Route::get('patients/{patient}', [PatientController::class, 'show'])->name('api.v1.patients.show');
+            Route::post('patients/{patient}/packages/purchase', [PatientController::class, 'purchase'])->name('api.v1.patients.packages.purchase');
+            Route::post('patients/{patient}/packages/{package}/upgrade', [PatientController::class, 'upgrade'])->name('api.v1.patients.packages.upgrade');
         });
     });
 });
