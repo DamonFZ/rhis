@@ -2,23 +2,18 @@
 
 namespace App\Filament\Resources\PatientProfileResource\RelationManagers;
 
+use App\Services\AssessmentService;
 use Filament\Forms;
 use Filament\Forms\Form;
+use Filament\Notifications\Notification;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables;
 use Filament\Tables\Table;
-use Illuminate\Support\Str;
-use Illuminate\Support\Facades\Storage;
-use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Eloquent\SoftDeletingScope;
-use Filament\Notifications\Notification;
-use Illuminate\Support\Facades\Redirect;
-use Intervention\Image\ImageManager;
-use Intervention\Image\Drivers\Gd\Driver;
 
 class AssessmentsRelationManager extends RelationManager
 {
     protected static string $relationship = 'physicalAssessments';
+
     protected static ?string $title = '体态评估';
 
     public function form(Form $form): Form
@@ -30,7 +25,7 @@ class AssessmentsRelationManager extends RelationManager
                         Forms\Components\TextInput::make('assessment_no')
                             ->label('评估编号')
                             ->disabled()
-                            ->default(fn () => 'PA' . date('YmdHis') . rand(100, 999)),
+                            ->default(fn () => app(AssessmentService::class)->generateAssessmentNo()),
                         Forms\Components\DatePicker::make('assessment_date')
                             ->label('评估日期')
                             ->default(now())
@@ -227,39 +222,14 @@ class AssessmentsRelationManager extends RelationManager
                             ->label('备注')
                             ->columnSpanFull(),
                     ]),
-                    
+
                 Forms\Components\Section::make('体态异常标记 (实景图谱)')
                     ->schema([
                         Forms\Components\ViewField::make('body_canvas_path')
                             ->view('filament.forms.components.body-canvas')
                             ->columnSpanFull()
-                            ->dehydrateStateUsing(function ($state) {
-                                if (blank($state)) return null;
-                                if (str_starts_with($state, 'data:image')) {
-                                    $imageParts = explode(';', $state);
-                                    $base64Data = explode(',', $state)[1] ?? null;
-                                    if (!$base64Data) return null;
-
-                                    $imageBase64 = base64_decode($base64Data);
-                                    $manager = new ImageManager(new Driver());
-
-                                    $image = $manager->read($imageBase64)
-                                        ->scaleDown(width: 800);
-
-                                    $encodedData = $image->toWebp(80)->toString();
-
-                                    $fileName = 'canvas_' . Str::random(10) . '_' . time() . '.webp';
-                                    $filePath = 'assessments/' . $fileName;
-                                    Storage::disk('public')->put($filePath, $encodedData);
-                                    return $filePath;
-                                }
-                                return $state;
-                            })
-                            ->formatStateUsing(function ($state) {
-                                if (blank($state)) return null;
-                                if (str_starts_with($state, 'data:image')) return $state;
-                                return Storage::disk('public')->url($state);
-                            }),
+                            ->dehydrateStateUsing(fn ($state) => app(AssessmentService::class)->storeBodyCanvas($state))
+                            ->formatStateUsing(fn ($state) => app(AssessmentService::class)->resolveBodyCanvasUrl($state)),
                     ]),
             ]);
     }
@@ -344,9 +314,11 @@ class AssessmentsRelationManager extends RelationManager
                                     ->title('最多仅支持5条记录对比')
                                     ->danger()
                                     ->send();
+
                                 return;
                             }
                             $ids = $records->pluck('id')->join(',');
+
                             return redirect()->route('filament.admin.pages.compare-assessments', [
                                 'ids' => $ids,
                             ]);
