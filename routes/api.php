@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\V1\AppointmentController;
 use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\ConsumptionController;
 use App\Http\Controllers\Api\V1\DictionaryController;
 use App\Http\Controllers\Api\V1\PatientController;
 use Illuminate\Support\Facades\Route;
@@ -38,6 +39,12 @@ Route::prefix('v1')->group(function (): void {
             Route::get('patients/{patient}', [PatientController::class, 'show'])->name('api.v1.patients.show');
             Route::post('patients/{patient}/packages/purchase', [PatientController::class, 'purchase'])->name('api.v1.patients.packages.purchase');
             Route::post('patients/{patient}/packages/{package}/upgrade', [PatientController::class, 'upgrade'])->name('api.v1.patients.packages.upgrade');
+        });
+
+        Route::middleware('ability:pad:consumptions')->group(function (): void {
+            Route::get('consumptions', [ConsumptionController::class, 'index'])->name('api.v1.consumptions.index');
+            Route::post('consumptions/deduct', [ConsumptionController::class, 'deduct'])->name('api.v1.consumptions.deduct');
+            Route::post('consumptions/anonymous', [ConsumptionController::class, 'anonymous'])->name('api.v1.consumptions.anonymous');
         });
     });
 });

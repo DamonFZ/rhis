@@ -589,6 +589,16 @@
 | Pad 升级/续充 | ✅ 已完成 | `POST /api/v1/patients/{id}/packages/{packageId}/upgrade`，复用次数累计、结转、活动、到期顺延及销售分成逻辑，并校验套餐归属 |
 | 权限控制 | ✅ 已完成 | 客户与购卡/升级路由校验 `pad:patients`，不提供删除客户或删除套餐接口 |
 
+### 9.4 快速划扣、体验开单与电子签名 API
+
+| 功能点 | 状态 | 说明 |
+| ------ | ---- | ---- |
+| 会员快速划扣 | ✅ 已完成 | `POST /api/v1/consumptions/deduct`，严格校验客户归属、余额和正整数次数，复用 `ConsumptionService` 事务扣次及多人服务提成平分，返回最新剩余次数 |
+| 无档案体验开单 | ✅ 已完成 | `POST /api/v1/consumptions/anonymous`，允许 0 元，自动写入 `is_anonymous=true`、`source_type=1`，不关联客户或套餐 |
+| 签名上传 | ✅ 已完成 | 支持 multipart 图片或 Base64 PNG/WebP，校验真实图片内容和 5 MB 上限，保存到 `signatures/Y-m-d/`；失败事务同步清理文件 |
+| 流水查询 | ✅ 已完成 | `GET /api/v1/consumptions`，按指定日期/日期区间、来源类型、客户筛选并分页，预加载客户与康复师 |
+| 权限控制 | ✅ 已完成 | 消费接口校验 `pad:consumptions`，不提供删除流水接口 |
+
 ---
 
 ## 已移除功能
