@@ -473,26 +473,42 @@
 
 ---
 
-### 6.2 月度销售额趋势图表
+### 6.2 年度月度统计图表（双图并排）
 
-**功能描述：** 展示过去12个月的月度销售额趋势折线图。
+**功能描述：** 在统计卡片下方以 2 列网格同行并排展示两个年度图表，各占 50% 宽度，高度统一为 300px。顶部统计卡片 `DashboardStatsOverview` 保持 `columnSpan='full'`、`sort=1`；图表 `sort=2/3`。桌面端网格列数为 `['md' => 2, 'xl' => 2]`。
 
 | 功能点 | 状态 | 说明 |
 | ------ | ---- | ---- |
-| 月度销售额趋势 | ✅ 已完成 | 展示过去12个月的销售额趋势 |
-| 折线图 | ✅ 已完成 | 使用 line chart 类型，橙色主题 |
-| 缺失月份填充 | ✅ 已完成 | 自动填充数据为0的月份 |
-| 排序展示 | ✅ 已完成 | sort=2 显示在统计卡片下方 |
+| 双折线图：月度销售额与服务产值 | ✅ 已完成 | 今年 1–12 月，两条平滑曲线（tension 0.3），图例开启，Y 轴从 0 开始 |
+| 柱状图：月度新增客户人数 | ✅ 已完成 | 今年 1–12 月，翡翠绿 `#10b981`，Y 轴从 0 开始且仅显示整数刻度 |
+| 缺失月份补 0 | ✅ 已完成 | 两图均固定 1–12 月标签，无数据月份补 0 |
+| 口径对齐 | ✅ 已完成 | 销售额/服务产值与上方统计卡片完全一致 |
+| 旧图清理 | ✅ 已完成 | 移除功能重叠的 `RevenueChart`，避免仪表板出现重复图表 |
 
-**图表配置：**
-- 类型：Line Chart（折线图）
-- 数据范围：过去12个月
-- 颜色：橙色主题 `#f59e0b`
-- 样式：平滑曲线，填充背景
+**图表 1：月度销售额与服务产值（双折线图）**
+
+| 项 | 配置 |
+| ---- | ---- |
+| 标题 | `{今年}年 月度销售额与服务产值趋势` |
+| 销售额曲线 | 暖橙 `#f59e0b`，按 `patient_packages.purchase_date` 汇总 `SUM(price)` |
+| 服务产值曲线 | 蓝 `#3b82f6`，按 `consumption_records.treatment_date` 关联套餐后汇总 `SUM(average_price * deducted_sessions)` |
+| X 轴 | 固定 `1月` … `12月` |
+| 交互 | `legend.display=true`；`scales.y.beginAtZero=true` |
+
+**图表 2：月度新增客户人数（柱状图）**
+
+| 项 | 配置 |
+| ---- | ---- |
+| 标题 | `{今年}年 月度新增客户人数` |
+| 统计口径 | `patient_profiles` 表，日期取 `COALESCE(join_date, DATE(created_at))`，按月聚合计数 |
+| 配色 | 边框 `#10b981`，半透明填充 `rgba(16, 185, 129, 0.5)`，`borderRadius=4` |
+| Y 轴 | `beginAtZero=true`，`ticks.precision=0`（仅整数刻度） |
 
 **文件位置：**
-- `app/Filament/Widgets/DashboardStatsOverview.php`
-- `app/Filament/Widgets/RevenueChart.php`
+- `app/Filament/Pages/Dashboard.php`（2 列布局与 widget 注册）
+- `app/Filament/Widgets/DashboardStatsOverview.php`（顶部统计卡片，`columnSpan='full'`、`sort=1`）
+- `app/Filament/Widgets/MonthlyRevenueAndOutputChart.php`（双折线图，`sort=2`）
+- `app/Filament/Widgets/MonthlyNewPatientsChart.php`（柱状图，`sort=3`）
 
 ---
 
