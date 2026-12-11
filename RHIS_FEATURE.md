@@ -416,6 +416,7 @@
 | 开单类型标记 | ✅ 已完成 | source_type 字段：0-会员，1-体验。散客开单默认体验，客户档案开单默认会员。表格以彩色badge展示 |
 | 康复师直接列表 | ✅ 已完成 | 开单表单康复师字段改为直接列出全部员工选项，支持多选+搜索 |
 | 金额零元支持 | ✅ 已完成 | 开单金额默认值为0元，允许0金额开单 |
+| 客户电子签名凭证 | ✅ 已完成 | `consumption_records.customer_signature_path` 保存签名图片路径，模型提供完整 URL；后台列表显示“已签名”徽章并可点击查看原图 |
 
 **涉及文件：**
 - `app/Filament/Resources/ConsumptionRecordResource.php`

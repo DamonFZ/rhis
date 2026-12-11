@@ -242,6 +242,7 @@
 | remaining_sessions | int(11) | 否 | 0 | 扣减后的套餐剩余次数；无套餐记录为 0 |
 | treatment_date | date | 否 | - | 康复/消费日期 |
 | treatment_content | text | 是 | NULL | 康复内容或备注 |
+| customer_signature_path | varchar(255) | 是 | NULL | 客户电子签名图片路径；API 上传后通常为 `signatures/Y-m-d/文件名.png`，完整 URL 通过 `ConsumptionRecord::customer_signature_url` 获取 |
 | created_at | timestamp | 是 | NULL | 创建时间 |
 | updated_at | timestamp | 是 | NULL | 更新时间 |
 

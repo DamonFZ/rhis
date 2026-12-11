@@ -112,6 +112,15 @@ class ConsumptionRecordResource extends Resource
                     ->label('消耗次数')
                     ->badge(),
 
+                Tables\Columns\TextColumn::make('customer_signature_path')
+                    ->label('客户签名')
+                    ->badge()
+                    ->formatStateUsing(fn ($state): string => filled($state) ? '已签名' : '-')
+                    ->color(fn ($state): string => filled($state) ? 'success' : 'gray')
+                    ->url(fn (?ConsumptionRecord $record): ?string => $record?->customer_signature_url)
+                    ->openUrlInNewTab()
+                    ->placeholder('-'),
+
                 Tables\Columns\TextColumn::make('treatment_content')
                     ->label('康复内容/备注')
                     ->limit(30)

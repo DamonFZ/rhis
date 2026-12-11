@@ -204,6 +204,26 @@ class CoreBusinessServiceTest extends TestCase
         $this->assertSame(0.0, (float) $record->employees()->first()->pivot->commission_amount);
     }
 
+    public function test_signature_url_accessor_returns_public_storage_url(): void
+    {
+        $record = ConsumptionRecord::create([
+            'is_anonymous' => true,
+            'source_type' => ConsumptionRecord::SOURCE_TRIAL,
+            'deducted_sessions' => 1,
+            'remaining_sessions' => 0,
+            'treatment_date' => '2026-12-11',
+            'customer_signature_path' => 'signatures/2026-12-11/test.png',
+        ]);
+
+        $this->assertSame(
+            asset('storage/signatures/2026-12-11/test.png'),
+            $record->customer_signature_url
+        );
+
+        $record->update(['customer_signature_path' => null]);
+        $this->assertNull($record->refresh()->customer_signature_url);
+    }
+
     public function test_filament_package_create_action_uses_service_and_syncs_sales(): void
     {
         $this->actingAs(User::factory()->create());
@@ -463,6 +483,7 @@ class CoreBusinessServiceTest extends TestCase
             $table->integer('remaining_sessions')->default(0);
             $table->date('treatment_date');
             $table->text('treatment_content')->nullable();
+            $table->string('customer_signature_path')->nullable();
             $table->timestamps();
         });
 
