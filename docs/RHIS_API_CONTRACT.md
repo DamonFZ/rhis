@@ -104,7 +104,7 @@ HTTP 状态码与业务 `code`：查询、更新和登录成功为 `200`；Phase
 
 ### 2.3 分页约定
 
-客户列表和消费流水列表使用：
+客户列表、消费流水列表和评估列表使用：
 
 ```json
 {
@@ -169,6 +169,13 @@ Token 当前不设置固定过期时间（`expires_at=null`），属于长期设
 | GET | `/consumptions` | `pad:consumptions` | 消费/体验流水分页 |
 | POST | `/consumptions/deduct` | `pad:consumptions` | 会员快速划扣 |
 | POST | `/consumptions/anonymous` | `pad:consumptions` | 无档案体验开单 |
+| GET | `/assessments` | `pad:assessments` | 全局近期评估分页列表 |
+| GET | `/patients/{patientId}/assessments` | `pad:assessments` | 指定客户的评估记录列表 |
+| GET | `/assessments/{id}` | `pad:assessments` | 单条评估完整详情 |
+| POST | `/patients/{patientId}/assessments` | `pad:assessments` | 为客户新建评估记录（草稿/已完成） |
+| PUT | `/assessments/{id}` | `pad:assessments` | 更新评估记录 |
+| POST | `/assessments/{id}` | `pad:assessments` | 更新评估记录（multipart + `_method=PUT`） |
+| POST | `/patients/{patientId}/assessments/compare` | `pad:assessments` | 同一客户 2–5 条评估的成效对比聚合 |
 
 以下路径均相对于 `/api/v1`。除登录、注销、`me` 和初始化字典外，表中业务接口还要求 Token 具备对应 ability；缺少权限返回 403。
 
@@ -390,6 +397,12 @@ Token 当前不设置固定过期时间（`expires_at=null`），属于长期设
       "statuses": [
         { "value": 0, "label": "草稿" },
         { "value": 1, "label": "已完成" }
+      ],
+      "basic_measurements": [
+        { "key": "height", "label": "身高", "unit": "cm" },
+        { "key": "weight", "label": "体重", "unit": "kg" },
+        { "key": "bmi", "label": "BMI", "unit": null },
+        { "key": "body_fat_rate", "label": "体脂率", "unit": "%" }
       ],
       "circumference": {
         "unit": "cm",
@@ -983,6 +996,220 @@ storage/app/public/signatures/Y-m-d/<uuid>.png|webp
 
 ---
 
+## 4.8 体态评估与成效对比 API
+
+所有接口要求 `pad:assessments`。缺权限返回 403；公用设备不开放已完成评估的硬删除接口。
+
+### 4.8.0 评估记录对象（AssessmentResource）与实景图谱传输约定
+
+列表与详情均返回如下评估记录对象（列表分页包装见 2.3，`data.list` 为对象数组）：
+
+```json
+{
+  "id": 12,
+  "patient_profile_id": 5,
+  "assessment_no": "PA20260420153012456",
+  "assessment_date": "2026-04-20",
+  "assessment_type": 1,
+  "assessment_type_label": "初评",
+  "status": 1,
+  "status_label": "已完成",
+  "height": "170.00",
+  "weight": "65.00",
+  "bmi": "22.49",
+  "body_fat_rate": "20.00",
+  "circumference": { "chest": "95.00", "waist": "80.00", "hip": "96.00", "left_arm": "28.00", "right_arm": "28.00", "left_thigh": "52.00", "right_thigh": "52.00" },
+  "flexibility": { "trunk": "好", "hamstrings": "一般", "iliopsoas": "差", "quadriceps": "好", "calf": "一般", "shoulder_1": "差", "shoulder_2": "好" },
+  "posture_tags": { "side_head": ["前引"], "side_cervical": ["过于前曲"], "side_scapula": [], "side_thoracic": ["过于后凸"], "side_lumbar": ["过于前曲"], "side_pelvis": ["前倾"], "side_knee": ["超伸"], "back_cervical": ["旋转"], "back_shoulder": ["右高"], "back_scapula": ["前引"], "back_thoracolumbar": ["C形"], "back_pelvis": ["右侧倾"], "back_knee": ["膝外翻"], "back_foot": ["扁平足"] },
+  "body_canvas_path": "assessments/canvas_a1b2c3d4e5_1713600000.webp",
+  "body_canvas_url": "https://<域名>/storage/assessments/canvas_a1b2c3d4e5_1713600000.webp",
+  "remark": "初评备注",
+  "patient": { "id": 5, "name": "王客户", "patient_id": "LS20260001" },
+  "created_at": "2026-04-20T15:30:12+08:00",
+  "updated_at": "2026-04-20T15:30:12+08:00"
+}
+```
+
+说明：
+
+- `height`/`weight`/`bmi`/`body_fat_rate` 为 decimal 列，响应中以**字符串**返回（如 `"170.00"`），客户端按十进制解析；未填为 `null`。
+- `circumference`/`flexibility`/`posture_tags` 的精确结构见第 5 章；写入前服务端会清洗，仅保留合法键与合法值。
+- `body_canvas_path` 是相对 `public` disk 的路径；`body_canvas_url` 已解析为可直接访问的完整 URL，无图时为 `null`。
+- 列表项与详情项结构一致；`patient` 为客户简要信息（`id`、`name`、`patient_id`），列表与详情均附带。
+
+**实景图谱（`body_canvas`）传输约定**，新建/更新时二选一：
+
+1. **multipart/form-data 文件上传**：字段名 `body_canvas_image`，必须是真实图片，最大 10 MB；其余普通字段以表单文本提交。
+2. **JSON Base64 字符串**：字段名 `body_canvas_base64`，必须以 `data:image/...;base64,` 开头（支持 PNG/JPG/WebP 等，服务端统一识别）。
+
+服务端使用 Intervention Image 压缩管线：最大宽度 800 px、转 WebP、质量 80，保存到 `storage/app/public/assessments/canvas_<随机串>_<时间戳>.webp`，DB 仅存相对路径 `assessments/canvas_xxx.webp`。部署需执行 `php artisan storage:link` 并确保 Web 服务器可访问 `public/storage`。
+
+**更新时的画板行为**（重要）：
+
+- 未传 `body_canvas_image` 且未传 `body_canvas_base64`：保留原有 `body_canvas_path`，**不会被覆盖清空**。
+- 传 `clear_body_canvas=true`（JSON 布尔或表单 `"true"`/`"1"`）：清空为 `null`，优先级高于新图。
+- 传新图（文件或 Base64）：覆盖原路径。
+
+### 4.8.1 全局评估列表
+
+`GET /assessments`
+
+Query 参数（均可选）：
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `patient_profile_id` | int | 仅返回该客户的评估 |
+| `assessment_type` | int | `1` 初评 / `2` 复评 / `3` 末评 |
+| `status` | int | `0` 草稿 / `1` 已完成 |
+| `keyword` | string | 同时模糊匹配客户姓名、客户编号、评估编号 |
+| `per_page` | int | 默认 15，最大 100 |
+| `page` | int | 从 1 开始 |
+
+默认按 `assessment_date` 倒序、再按 `id` 倒序。
+
+成功响应 `200`：`data` 为 `{ "list": [...], "pagination": {...} }`（结构同 2.3），`list` 元素为 4.8.0 的评估记录对象。
+
+### 4.8.2 客户评估列表
+
+`GET /patients/{patientId}/assessments`
+
+Query 参数（均可选）：`assessment_type`、`status`、`per_page`、`page`，含义同上。按 `assessment_date` 倒序。客户不存在返回 404。
+
+### 4.8.3 评估详情
+
+`GET /assessments/{id}`
+
+成功响应 `200`：`data` 为 4.8.0 的评估记录对象（含完整 `circumference`/`flexibility`/`posture_tags` 与解析后的 `body_canvas_url`，便于移动端回显与二次标注）。记录不存在返回 404。
+
+### 4.8.4 新建评估
+
+`POST /patients/{patientId}/assessments`。客户不存在返回 404。
+
+请求体（JSON 或 multipart；图片字段见 4.8.0）：
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `assessment_type` | int | 否 | 默认 `1`；取值 `1`/`2`/`3` |
+| `assessment_date` | date | 否 | `YYYY-MM-DD`，默认当天 |
+| `status` | int | 否 | 默认 `0` 草稿；`1` 已完成 |
+| `height` | number | 否 | cm |
+| `weight` | number | 否 | kg |
+| `bmi` | number | 否 | **不传时由服务端按身高/体重自动计算**；显式传 `null` 则不计算 |
+| `body_fat_rate` | number | 否 | % |
+| `circumference` | object | 否 | 7 键对象，值为数值或 `null`，见 5.2 |
+| `flexibility` | object | 否 | 7 键对象，值须在字典选项内，见 5.3 |
+| `posture_tags` | object | 否 | 14 键对象，每键为字符串数组，见 5.4 |
+| `remark` | string | 否 | 最长 1000 |
+| `body_canvas_image` | file | 否 | multipart 图片，见 4.8.0 |
+| `body_canvas_base64` | string | 否 | `data:image` 开头的 Base64，见 4.8.0 |
+
+`assessment_no` 由服务端自动生成（`PA` + `YmdHis` + 3 位随机数），客户端无需传。校验失败返回 422，错误位于 `data.errors`，键名为点路径（如 `flexibility.trunk`、`posture_tags.side_head.0`）。
+
+成功响应 `201`：`data` 为新建后的评估记录对象（4.8.0）。
+
+请求示例（JSON，含 Base64 画板）：
+
+```json
+{
+  "assessment_type": 1,
+  "assessment_date": "2026-04-20",
+  "status": 0,
+  "height": 170,
+  "weight": 65,
+  "circumference": { "chest": 95, "waist": 80 },
+  "posture_tags": { "side_head": ["前引"] },
+  "body_canvas_base64": "data:image/png;base64,iVBORw0KGgoAAAANS..."
+}
+```
+
+### 4.8.5 更新评估
+
+`PUT /assessments/{id}`（JSON），或 `POST /assessments/{id}`（multipart，可携带 `_method=PUT`）走同一逻辑。
+
+所有字段均可选（部分更新）；画板处理规则见 4.8.0。记录不存在返回 404。
+
+清空画板示例：
+
+```json
+{ "clear_body_canvas": true }
+```
+
+成功响应 `200`：`data` 为更新后的评估记录对象。
+
+### 4.8.6 成效对比聚合
+
+`POST /patients/{patientId}/assessments/compare`
+
+请求体：
+
+```json
+{ "assessment_ids": [12, 15] }
+```
+
+校验规则：`assessment_ids` 为数组，**2–5 条**；每条必须存在且**全部属于该客户**；不允许重复。违反返回 422：数量错误见 `data.errors.assessment_ids`；含其他客户记录返回 `message` 为「所选评估记录不全部属于该客户」。
+
+成功响应 `200`，`data` 结构：
+
+```json
+{
+  "patient": { "id": 5, "name": "王客户", "patient_id": "LS20260001" },
+  "columns": [
+    { "id": 12, "assessment_no": "PA20260101000000001", "assessment_date": "2026-01-01", "assessment_type": 1, "assessment_type_label": "初评", "body_canvas_url": "https://<域名>/storage/assessments/canvas_a.webp" },
+    { "id": 15, "assessment_no": "PA20260201000000002", "assessment_date": "2026-02-01", "assessment_type": 2, "assessment_type_label": "复评", "body_canvas_url": "https://<域名>/storage/assessments/canvas_b.webp" }
+  ],
+  "groups": [
+    {
+      "key": "basic",
+      "label": "基础体测",
+      "rows": [
+        { "key": "height", "label": "身高", "unit": "cm", "values": [170, 170], "delta": 0, "delta_text": "无变化", "trend": "unchanged", "changed": false },
+        { "key": "weight", "label": "体重", "unit": "kg", "values": [80, 75], "delta": -5, "delta_text": "-5.00 kg", "trend": "improved", "changed": true },
+        { "key": "bmi", "label": "BMI", "unit": null, "values": [27.68, 25.95], "delta": -1.73, "delta_text": "-1.73", "trend": "improved", "changed": true },
+        { "key": "body_fat_rate", "label": "体脂率", "unit": "%", "values": [25, 22], "delta": -3, "delta_text": "-3.00 %", "trend": "improved", "changed": true }
+      ]
+    },
+    {
+      "key": "circumference",
+      "label": "详细围度",
+      "rows": [
+        { "key": "chest", "label": "胸围", "unit": "cm", "values": [100, 98], "delta": -2, "delta_text": "-2.00 cm", "trend": "improved", "changed": true },
+        { "key": "waist", "label": "腰围", "unit": "cm", "values": [90, 85], "delta": -5, "delta_text": "-5.00 cm", "trend": "improved", "changed": true }
+      ]
+    },
+    {
+      "key": "flexibility",
+      "label": "柔软度评估",
+      "rows": [
+        { "key": "trunk", "label": "躯干", "unit": null, "values": ["差", "好"], "delta": null, "delta_text": "有变化", "trend": "changed", "changed": true }
+      ]
+    },
+    {
+      "key": "posture_side",
+      "label": "体态评估-侧面",
+      "rows": [
+        { "key": "side_head", "label": "头部", "unit": null, "values": [["前引"], ["中立位"]], "delta": null, "delta_text": "有变化", "trend": "changed", "changed": true }
+      ]
+    },
+    {
+      "key": "posture_back",
+      "label": "体态评估-背面",
+      "rows": [
+        { "key": "back_shoulder", "label": "肩部", "unit": null, "values": [["右高"], ["右高"]], "delta": null, "delta_text": "无变化", "trend": "unchanged", "changed": false }
+      ]
+    }
+  ]
+}
+```
+
+口径说明：
+
+- `columns` 按 `assessment_date` **升序**排列；每行的 `values` 与列头一一对应（2–5 个元素）。
+- 数值行（基础体测、详细围度）：`delta` = 末次 − 首次；对「越小越好」的指标（体重、BMI、体脂率、全部围度）`trend` 取 `improved`/`worsened`，身高取 `changed`/`unchanged`。
+- 定性行（柔软度评估、体态评估）：`delta` 为 `null`；`delta_text` 为 `有变化`/`无变化`；`trend` 为 `changed`/`unchanged`。
+- 每行 `changed` 标记首尾是否有差异，便于前端高亮；`delta_text` 可直接渲染为差值列。
+
+---
+
 ## 5. 体态评估 JSON 精确结构
 
 来源：
@@ -1158,7 +1385,7 @@ Map<String, String?> circumference; // 输入框可直接保存文本
 3. 对象可能缺少某个历史键；读取时按标准键补 `null`（围度/柔软度）或 `[]`（体态标签）。
 4. 围度必须兼容字符串；如未来后端开放数值写入，客户端读取时也应兼容 JSON number，但当前真实存储以字符串为准。
 5. `posture_tags` 不得按字符串解析；`flexibility` 不得按数组解析。
-6. 提交评估 API 尚未实现。未来提交时应保持上述对象结构，不要提交成扁平字段、JSON 字符串或把多选数组改成逗号分隔文本。
+6. 评估提交与更新接口已开放（见 4.8.4、4.8.5）。提交时必须保持上述对象结构，不要提交成扁平字段、JSON 字符串或把多选数组改成逗号分隔文本；服务端会按字典清洗非法键值。
 
 ---
 
@@ -1169,7 +1396,7 @@ Map<String, String?> circumference; // 输入框可直接保存文本
 - 客户改档、删除客户；
 - 删除或单独修改客户套餐；
 - 修改/删除消费流水、删除签名；
-- 评估列表、详情、创建、更新、对比；
+- 评估的硬删除接口（评估的列表/详情/创建/更新/对比已开放，见 4.8）；
 - 影像上传、列表与康复记录；
 - 提成报表、导出、系统设置；
 - 预约及其他业务资源的删除接口（取消预约请使用状态 `0`）。
@@ -1184,3 +1411,4 @@ Map<String, String?> circumference; // 输入框可直接保存文本
 | --- | --- | --- |
 | 2026-12-10 | Phase 0 / v1 | 新增登录、注销、当前用户、初始化字典；记录评估三个 JSON 字段的真实结构 |
 | 2026-12-11 | Phase 1 / v1 | 新增预约、客户多套餐聚合、建档、购卡/升级、划扣、体验开单、流水及 PNG/WebP 签名上传契约；补充 201、分页、0 天永久有效、客户编号和多人提成口径 |
+| 2026-12-12 | Phase 2 / v1 | 新增体态评估列表、客户评估列表、详情、新建、更新（multipart/Base64 画板上传与保留/清空规则）与同客户 2–5 条成效对比聚合接口契约；补全 `dictionaries/init` 评估字典的 `basic_measurements` 说明；明确对比分组行（`groups`/`rows`/`delta`/`delta_text`/`trend`/`changed`）结构 |
