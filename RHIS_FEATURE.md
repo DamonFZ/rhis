@@ -616,6 +616,20 @@
 | 流水查询 | ✅ 已完成 | `GET /api/v1/consumptions`，按指定日期/日期区间、来源类型、客户筛选并分页，预加载客户与康复师 |
 | 权限控制 | ✅ 已完成 | 消费接口校验 `pad:consumptions`，不提供删除流水接口 |
 
+### 9.5 体态评估 CRUD 与实景图谱上传 API
+
+**功能描述：** 面向 Android Pad「体态评估」菜单，复用 `AssessmentService` 提供评估记录的列表、详情、新建与更新，支持草稿/已完成状态，兼容 Base64 与 multipart 文件传图。
+
+| 功能点 | 状态 | 说明 |
+| ------ | ---- | ---- |
+| 全局评估列表 | ✅ 已完成 | `GET /api/v1/assessments`，按评估日期倒序分页，支持 `patient_profile_id`、`assessment_type`、`status`、`keyword`（客户姓名/编号/评估编号）筛选，附带客户简要信息 |
+| 客户评估列表 | ✅ 已完成 | `GET /api/v1/patients/{patientId}/assessments`，按评估日期倒序，支持类型与状态筛选 |
+| 评估详情 | ✅ 已完成 | `GET /api/v1/assessments/{id}`，返回完整结构化数据与解析后的 `body_canvas_url`，便于移动端回显与二次标注 |
+| 新建评估 | ✅ 已完成 | `POST /api/v1/patients/{patientId}/assessments`，支持存为草稿（status=0）或已完成（status=1）；自动生成评估编号、缺省 BMI 自动计算；支持 `body_canvas_image` 文件或 `body_canvas_base64` 传图，经 Intervention 压缩为 WebP（宽≤800、质量 80） |
+| 更新评估 | ✅ 已完成 | `PUT /api/v1/assessments/{id}`，兼容 `POST /api/v1/assessments/{id}`（multipart + `_method=PUT`）；未传新画板时保留原 `body_canvas_path`，`clear_body_canvas=true` 时清空 |
+| 数据一致性 | ✅ 已完成 | 落库前经 `AssessmentService::sanitizeAssessmentData` 清洗围度/柔软度/体态标签，键名与 Web 端 Dot Notation 存储结构 100% 一致 |
+| 权限控制 | ✅ 已完成 | 评估路由校验 `pad:assessments`；公用设备不开放已完成评估的硬删除接口 |
+
 ---
 
 ## 已移除功能

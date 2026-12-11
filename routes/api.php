@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\V1\AppointmentController;
+use App\Http\Controllers\Api\V1\AssessmentController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\ConsumptionController;
 use App\Http\Controllers\Api\V1\DictionaryController;
@@ -45,6 +46,16 @@ Route::prefix('v1')->group(function (): void {
             Route::get('consumptions', [ConsumptionController::class, 'index'])->name('api.v1.consumptions.index');
             Route::post('consumptions/deduct', [ConsumptionController::class, 'deduct'])->name('api.v1.consumptions.deduct');
             Route::post('consumptions/anonymous', [ConsumptionController::class, 'anonymous'])->name('api.v1.consumptions.anonymous');
+        });
+
+        Route::middleware('ability:pad:assessments')->group(function (): void {
+            Route::get('assessments', [AssessmentController::class, 'index'])->name('api.v1.assessments.index');
+            Route::get('assessments/{assessment}', [AssessmentController::class, 'show'])->name('api.v1.assessments.show');
+            Route::get('patients/{patientId}/assessments', [AssessmentController::class, 'patientIndex'])->name('api.v1.patients.assessments.index');
+            Route::post('patients/{patientId}/assessments', [AssessmentController::class, 'store'])->name('api.v1.patients.assessments.store');
+            Route::put('assessments/{assessment}', [AssessmentController::class, 'update'])->name('api.v1.assessments.update');
+            // 兼容 multipart 文件上传：POST 携带 _method=PUT（或直接 POST）走同一更新逻辑。
+            Route::post('assessments/{assessment}', [AssessmentController::class, 'update'])->name('api.v1.assessments.update.multipart');
         });
     });
 });
