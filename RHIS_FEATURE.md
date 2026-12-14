@@ -408,6 +408,7 @@
 | ConsumptionRecord Resource | ✅ 已完成 | 使用 `--simple` 参数生成，仅保留 List 页面 |
 | 权限控制 | ✅ 已完成 | 重写 `canCreate()`、`canEdit()`、`canDelete()` 返回 false |
 | 默认排序 | ✅ 已完成 | 按康复日期倒序排列 |
+| 按月份筛选 | ✅ 已完成 | 新增 `treatment_month` 筛选器：`康复月份` 可搜索下拉，placeholder「全部月份」；选项由 `consumption_records.treatment_date` 的不重复 `YYYY-MM` 倒序生成，显示为 `YYYY年MM月`，并确保当前月始终置顶；选中后按当月起止日期 `whereBetween` 过滤（覆盖每月 1 日与月末，便于命中日期索引），激活时显示可关闭徽章「康复月份: YYYY年MM月」；清除后恢复全部记录 |
 | 数据列展示 | ✅ 已完成 | 康复日期、类型标签、客户名称（加粗）、关联套餐、康复师（badge）、消耗次数（badge）、康复内容/备注（截断+tooltip） |
 | 查看档案跳转 | ✅ 已完成 | 自定义 Action 点击跳转到该客户的档案编辑页（散客时隐藏） |
 | 中文标题 | ✅ 已完成 | 页面标题和导航标签均为中文"康复记录" |

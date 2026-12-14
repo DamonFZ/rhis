@@ -4,10 +4,13 @@ namespace App\Filament\Resources;
 
 use App\Filament\Resources\ConsumptionRecordResource\Pages;
 use App\Models\ConsumptionRecord;
+use Carbon\Carbon;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Form;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 
 class ConsumptionRecordResource extends Resource
 {
@@ -135,7 +138,59 @@ class ConsumptionRecordResource extends Resource
                     ->searchable(),
             ])
             ->filters([
-                //
+                Tables\Filters\Filter::make('treatment_month')
+                    ->form([
+                        Select::make('month')
+                            ->label('康复月份')
+                            ->placeholder('全部月份')
+                            ->searchable()
+                            ->options(function (): array {
+                                $currentMonth = now()->format('Y-m');
+                                $monthExpression = \Illuminate\Support\Facades\DB::getDriverName() === 'sqlite'
+                                    ? "strftime('%Y-%m', treatment_date)"
+                                    : "DATE_FORMAT(treatment_date, '%Y-%m')";
+
+                                $months = ConsumptionRecord::query()
+                                    ->selectRaw("DISTINCT {$monthExpression} as month")
+                                    ->orderByDesc('month')
+                                    ->pluck('month')
+                                    ->filter()
+                                    ->values()
+                                    ->all();
+
+                                array_unshift($months, $currentMonth);
+                                $months = array_values(array_unique($months));
+
+                                return collect($months)
+                                    ->filter(fn (string $month): bool => preg_match('/^\d{4}-\d{2}$/', $month) === 1)
+                                    ->mapWithKeys(function (string $month): array {
+                                        $date = Carbon::createFromFormat('Y-m', $month);
+
+                                        return [$month => $date->format('Y年m月')];
+                                    })->all();
+                            }),
+                    ])
+                    ->query(function (Builder $query, array $data): Builder {
+                        $month = $data['month'] ?? null;
+                        if (! is_string($month) || preg_match('/^\d{4}-\d{2}$/', $month) !== 1) {
+                            return $query;
+                        }
+
+                        $start = Carbon::createFromFormat('Y-m-d', $month.'-01')->startOfDay();
+                        $end = $start->copy()->endOfMonth()->endOfDay();
+
+                        return $query->whereBetween('treatment_date', [$start, $end]);
+                    })
+                    ->indicateUsing(function (array $data): ?string {
+                        $month = $data['month'] ?? null;
+                        if (! is_string($month) || preg_match('/^\d{4}-\d{2}$/', $month) !== 1) {
+                            return null;
+                        }
+
+                        $date = Carbon::createFromFormat('Y-m-d', $month.'-01');
+
+                        return '康复月份: '.$date->format('Y年m月');
+                    }),
             ])
             ->actions([
                 Tables\Actions\Action::make('view_patient')
