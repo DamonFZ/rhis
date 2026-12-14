@@ -104,7 +104,7 @@ HTTP 状态码与业务 `code`：查询、更新和登录成功为 `200`；Phase
 
 ### 2.3 分页约定
 
-客户列表、消费流水列表和评估列表使用：
+客户列表、消费流水列表、评估列表和影像记录列表使用：
 
 ```json
 {
@@ -143,7 +143,7 @@ pad:imaging
 - 提成报表、导出、用户与科室管理权限；
 - 任意 `*` 通配权限。
 
-`/auth/me`、`/auth/logout`、`/dictionaries/init` 只要求有效 Pad Token。Phase 1 的预约、客户、消费接口分别使用 `ability:pad:appointments`、`ability:pad:patients`、`ability:pad:consumptions`。这里的 `ability` 表示“具备列出的任意一项权限即可访问该路由”，当前每条业务路由只传一项。
+`/auth/me`、`/auth/logout`、`/dictionaries/init` 只要求有效 Pad Token。`/tools/spine-mapping` 同样只要求有效 Pad Token，不限制具体业务 ability。Phase 1 的预约、客户、消费接口分别使用 `ability:pad:appointments`、`ability:pad:patients`、`ability:pad:consumptions`；Phase 2/3 的评估、影像接口分别使用 `ability:pad:assessments`、`ability:pad:imaging`。这里的 `ability` 表示“具备列出的任意一项权限即可访问该路由”，当前每条业务路由只传一项。
 
 Token 当前不设置固定过期时间（`expires_at=null`），属于长期设备 Token。员工被标记离职后禁止登录；其旧 Token 访问受保护接口时会返回 403，并删除当前 Token。`resigned_at` 非空即视为已离职，包括登记为未来离职日期的记录。
 
@@ -176,6 +176,14 @@ Token 当前不设置固定过期时间（`expires_at=null`），属于长期设
 | PUT | `/assessments/{id}` | `pad:assessments` | 更新评估记录 |
 | POST | `/assessments/{id}` | `pad:assessments` | 更新评估记录（multipart + `_method=PUT`） |
 | POST | `/patients/{patientId}/assessments/compare` | `pad:assessments` | 同一客户 2–5 条评估的成效对比聚合 |
+| GET | `/imaging` | `pad:imaging` | 全局近期影像记录分页列表 |
+| GET | `/patients/{patientId}/imaging` | `pad:imaging` | 客户影像记录列表及前/后/中计数 |
+| GET | `/patients/{patientId}/imaging/compare` | `pad:imaging` | 康复前后 6 视角分屏对比 |
+| GET | `/imaging/{id}` | `pad:imaging` | 单条影像记录完整详情 |
+| POST | `/patients/{patientId}/imaging` | `pad:imaging` | 新建影像记录（分视角照片 + 视频） |
+| PUT | `/imaging/{id}` | `pad:imaging` | 更新影像记录 |
+| POST | `/imaging/{id}` | `pad:imaging` | 更新影像记录（multipart 兼容） |
+| GET | `/tools/spine-mapping` | Bearer（任意 Pad Token） | 脊柱-内脏神经映射完整数据 |
 
 以下路径均相对于 `/api/v1`。除登录、注销、`me` 和初始化字典外，表中业务接口还要求 Token 具备对应 ability；缺少权限返回 403。
 
@@ -1210,6 +1218,309 @@ Query 参数（均可选）：`assessment_type`、`status`、`per_page`、`page`
 
 ---
 
+## 4.9 影像记录与前后分屏对比 API
+
+所有影像接口要求 `pad:imaging`。公用设备**不开放**影像硬删除接口；Web 端删除能力不受影响。
+
+### 4.9.0 `photo_urls` 视角键、存储路径与上传限制
+
+数据库 `imaging_records.photo_urls` 是 **JSON 对象（关联数组）**，不是顺序数组。Web 与 API 统一使用以下 6 个 exact key，不得改名：
+
+| key（请求/存储/响应） | Web 中文名 | SOP 顺序 | 康复前 | 康复后 |
+| --- | --- | --- | --- | --- |
+| `left_side` | 站姿侧面 | 1 侧立 | 侧立 | 侧立 |
+| `right_side` | 侧面弯腰 | 2 侧弯 | 侧弯 | 侧弯 |
+| `front` | 站姿正面 | 3 正立 | 正立 | 正立 |
+| `forward_bending` | 站姿弯腰正面 | 4 正弯 | 正弯 | 正弯 |
+| `back` | 站姿背面 | 5 背立 | 背立 | 背立 |
+| `back_sitting` | 坐姿背面 | 6 坐姿 | **侧坐** | **背坐** |
+
+- 第 6 视角在数据库中始终使用 `back_sitting`；`side_sitting` 仅作为历史数据的**读取别名**，不会写入新数据。
+- 照片只存相对 `public` disk 的路径，例如 `imaging/2026/12/14/front_<random32>.webp`。服务端强制压缩为 **WebP、最大宽度 1080px、质量 50**，按**服务器接收日期**（不是 `treatment_date`）归档到 `imaging/Y/m/d/`。
+- 视频只支持 **mp4 / mov**，最大 **50 MB**；新上传保存为 `imaging/videos/Y-m-d/<random32>.mp4|mov`。历史 `imaging_videos/<file>` 路径继续可访问。
+- 部署上传限制提醒（不修改宿主机配置）：建议 `upload_max_filesize >= 64M`、`post_max_size >= 64M`、Nginx `client_max_body_size >= 64m`，并确保 PHP `memory_limit` 足以处理图片压缩（建议 ≥128M）。修改后需重载 PHP-FPM 与 Nginx；否则视频可能在进入 Laravel 前被 Web 服务器/PHP 拒绝（常见为 413 或空 422）。
+- 部署需执行 `php artisan storage:link`，使 `/storage/...` 可直接访问。
+
+### 4.9.1 影像记录对象（ImagingRecordResource）
+
+列表与详情返回同一对象：
+
+```json
+{
+  "id": 21,
+  "patient_profile_id": 5,
+  "record_no": "IR20261214153012456",
+  "record_type": 1,
+  "record_type_label": "康复前",
+  "treatment_date": "2026-12-01",
+  "remark": "首次记录",
+  "photo_paths": {
+    "front": "imaging/2026/12/14/front_abc.webp",
+    "back_sitting": "imaging/2026/12/14/back_sitting_def.webp"
+  },
+  "photo_urls": {
+    "left_side": null,
+    "right_side": null,
+    "front": "https://<域名>/storage/imaging/2026/12/14/front_abc.webp",
+    "forward_bending": null,
+    "back": null,
+    "back_sitting": "https://<域名>/storage/imaging/2026/12/14/back_sitting_def.webp"
+  },
+  "photos": [
+    { "key": "left_side", "label": "侧立", "path": null, "url": null },
+    { "key": "right_side", "label": "侧弯", "path": null, "url": null },
+    { "key": "front", "label": "正立", "path": "imaging/2026/12/14/front_abc.webp", "url": "https://<域名>/storage/imaging/2026/12/14/front_abc.webp" },
+    { "key": "forward_bending", "label": "正弯", "path": null, "url": null },
+    { "key": "back", "label": "背立", "path": null, "url": null },
+    { "key": "back_sitting", "label": "侧坐", "path": "imaging/2026/12/14/back_sitting_def.webp", "url": "https://<域名>/storage/imaging/2026/12/14/back_sitting_def.webp" }
+  ],
+  "photo_count": 2,
+  "video_path": "imaging/videos/2026-12-14/xyz.mp4",
+  "video_url": "https://<域名>/storage/imaging/videos/2026-12-14/xyz.mp4",
+  "has_video": true,
+  "patient": { "id": 5, "name": "王客户", "patient_id": "LS20260001" },
+  "created_at": "2026-12-14T15:30:12+08:00",
+  "updated_at": "2026-12-14T15:30:12+08:00"
+}
+```
+
+语义说明（避免路径契约混淆）：
+
+- `photo_paths`：数据库原样的相对路径映射，仅包含已上传的视角，可能为 `{}`。
+- `photo_urls`：固定 6 键的**完整 URL** 映射，未上传为 `null`。
+- `photos`：与 `photo_urls` 同数据，但按 SOP 顺序排列并带展示标签；`record_type=1` 第 6 项 label 为「侧坐」，`2` 为「背坐」，`3` 为「坐姿背面」。
+- `video_path` 为原始相对路径；`video_url` 为完整播放 URL。无视频时二者为 `null`、`has_video=false`。
+
+### 4.9.2 全局影像列表
+
+`GET /imaging`
+
+Query 参数（均可选）：
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `patient_profile_id` | int | 仅返回该客户 |
+| `record_type` | int | `1` 康复前 / `2` 康复后 / `3` 康复中 |
+| `keyword` | string | 模糊匹配客户姓名、客户编号、记录编号 |
+| `per_page` / `page` | int | 默认 15 / 从 1 开始，`per_page` 最大 100 |
+
+按 `treatment_date` 倒序、`id` 倒序。`data` 为 `{ list, pagination }`，列表元素为 4.9.1 对象。
+
+### 4.9.3 客户影像列表与分组计数
+
+`GET /patients/{patientId}/imaging`
+
+Query：`record_type`、`per_page`、`page`。客户不存在返回 404。成功响应在分页之外附带 `counts`：
+
+```json
+{
+  "list": [],
+  "pagination": { "current_page": 1, "per_page": 15, "total": 6, "last_page": 1 },
+  "counts": { "before": 2, "after": 3, "during": 1, "total": 6 }
+}
+```
+
+`counts` 统计该客户**全部**记录，不受 `record_type` 筛选影响，便于前端直接显示「康复前 2 / 康复后 3」并发起对比。
+
+### 4.9.4 影像详情
+
+`GET /imaging/{id}`：`data` 为 4.9.1 完整对象。记录不存在返回 404。
+
+### 4.9.5 新建影像记录
+
+`POST /patients/{patientId}/imaging`，使用 **`multipart/form-data`**（因需上传文件）。客户不存在返回 404。
+
+普通字段：
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `record_type` | int | 否 | `1` 默认 / `2` / `3` |
+| `treatment_date` | string | 否 | `YYYY-MM-DD`，默认当天 |
+| `remark` | string | 否 | 最长 2000 |
+| `photos[left_side]` | file | 否 | 侧立照片，真实图片，≤10MB |
+| `photos[right_side]` | file | 否 | 侧弯照片 |
+| `photos[front]` | file | 否 | 正立照片 |
+| `photos[forward_bending]` | file | 否 | 正弯照片 |
+| `photos[back]` | file | 否 | 背立照片 |
+| `photos[back_sitting]` | file | 否 | 侧坐/背坐照片 |
+| `video` | file | 否 | mp4/mov，≤50MB |
+
+**不要求一次传齐 6 张照片或视频**：可先建空记录，之后通过更新接口按视角补传；前端负责 SOP 引导提示即可。服务端不会因缺图返回 422。
+
+成功 `201`，`data` 为 4.9.1 对象。校验失败 `422`，错误位于 `data.errors`，例如 `photos.front`、`video`。
+
+### 4.9.6 更新影像记录
+
+`PUT /imaging/{id}` 或 `POST /imaging/{id}`（multipart；可带 `_method=PUT`，直接 POST 也走更新）。
+
+- `record_type`、`treatment_date`、`remark` 可选，部分更新。
+- `photos[<angle>]`：仅替换本次上传的视角；**未传的视角保留原路径**。
+- `video`：补传或替换视频；未传时**原视频保留**。
+- `clear_photos[]=front`（可重复传多个）：显式清空指定视角。
+- `clear_video=true`：清空视频。支持 JSON 布尔及表单 `"true"`/`"1"`/`"on"`；`"false"`/`"0"` 不会清空。
+
+成功 `200`，`data` 为更新后的 4.9.1 对象。
+
+### 4.9.7 康复前后 6 视角对比
+
+`GET /patients/{patientId}/imaging/compare`
+
+Query（均可选）：
+
+| 参数 | 说明 |
+| --- | --- |
+| `before_id` | 指定康复前记录，必须属于该客户 |
+| `after_id` | 指定康复后记录，必须属于该客户 |
+
+- 两个都不传：自动取该客户**最新一条康复前**与**最新一条康复后**（按 `treatment_date`、`id` 倒序）。
+- 只传其中一个：另一个自动取对应类型的最新记录。
+- 指定记录不属于该客户：`422`，`message` 为「所选影像记录不全部属于该客户」。
+- 缺少任一类型记录或两条为同一记录：`422`（缺少时 `message` 为「该客户缺少可对比的康复前或康复后影像记录」）。
+
+成功 `200`：
+
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "patient": { "id": 5, "name": "王客户", "patient_id": "LS20260001" },
+    "before": {
+      "id": 21,
+      "record_no": "IR-B-001",
+      "record_type": 1,
+      "record_type_label": "康复前",
+      "treatment_date": "2026-12-01",
+      "remark": "康复前备注",
+      "video_path": "imaging_videos/before.mp4",
+      "video_url": "https://<域名>/storage/imaging_videos/before.mp4"
+    },
+    "after": {
+      "id": 28,
+      "record_no": "IR-A-001",
+      "record_type": 2,
+      "record_type_label": "康复后",
+      "treatment_date": "2026-12-10",
+      "remark": "康复后备注",
+      "video_path": "imaging/videos/2026-12-10/after.mp4",
+      "video_url": "https://<域名>/storage/imaging/videos/2026-12-10/after.mp4"
+    },
+    "angles": [
+      {
+        "key": "left_side",
+        "label": "侧立",
+        "before_label": "侧立",
+        "after_label": "侧立",
+        "before_path": "imaging/2026/12/01/left_b.webp",
+        "before_url": "https://<域名>/storage/imaging/2026/12/01/left_b.webp",
+        "after_path": "imaging/2026/12/10/left_a.webp",
+        "after_url": "https://<域名>/storage/imaging/2026/12/10/left_a.webp"
+      },
+      {
+        "key": "right_side",
+        "label": "侧弯",
+        "before_label": "侧弯",
+        "after_label": "侧弯",
+        "before_path": "imaging/2026/12/01/right_b.webp",
+        "before_url": "https://<域名>/storage/imaging/2026/12/01/right_b.webp",
+        "after_path": "imaging/2026/12/10/right_a.webp",
+        "after_url": "https://<域名>/storage/imaging/2026/12/10/right_a.webp"
+      },
+      {
+        "key": "front",
+        "label": "正立",
+        "before_label": "正立",
+        "after_label": "正立",
+        "before_path": "imaging/2026/12/01/front_b.webp",
+        "before_url": "https://<域名>/storage/imaging/2026/12/01/front_b.webp",
+        "after_path": "imaging/2026/12/10/front_a.webp",
+        "after_url": "https://<域名>/storage/imaging/2026/12/10/front_a.webp"
+      },
+      {
+        "key": "forward_bending",
+        "label": "正弯",
+        "before_label": "正弯",
+        "after_label": "正弯",
+        "before_path": "imaging/2026/12/01/bend_b.webp",
+        "before_url": "https://<域名>/storage/imaging/2026/12/01/bend_b.webp",
+        "after_path": "imaging/2026/12/10/bend_a.webp",
+        "after_url": "https://<域名>/storage/imaging/2026/12/10/bend_a.webp"
+      },
+      {
+        "key": "back",
+        "label": "背立",
+        "before_label": "背立",
+        "after_label": "背立",
+        "before_path": "imaging/2026/12/01/back_b.webp",
+        "before_url": "https://<域名>/storage/imaging/2026/12/01/back_b.webp",
+        "after_path": "imaging/2026/12/10/back_a.webp",
+        "after_url": "https://<域名>/storage/imaging/2026/12/10/back_a.webp"
+      },
+      {
+        "key": "back_sitting",
+        "label": "坐姿",
+        "before_label": "侧坐",
+        "after_label": "背坐",
+        "before_path": "imaging/2026/12/01/sit_b.webp",
+        "before_url": "https://<域名>/storage/imaging/2026/12/01/sit_b.webp",
+        "after_path": "imaging/2026/12/10/sit_a.webp",
+        "after_url": "https://<域名>/storage/imaging/2026/12/10/sit_a.webp"
+      }
+    ],
+    "videos": {
+      "before": "https://<域名>/storage/imaging_videos/before.mp4",
+      "after": "https://<域名>/storage/imaging/videos/2026-12-10/after.mp4"
+    }
+  }
+}
+```
+
+`angles` 固定 6 项，顺序同 4.9.0 SOP 表；某一侧未上传时对应 `*_path`/`*_url` 为 `null`，前端显示占位即可，不影响其他视角对比。`before`/`after` 内已包含日期与备注，可直接渲染双列头部。
+
+---
+
+## 4.10 脊柱-内脏神经映射数据接口
+
+`GET /tools/spine-mapping`
+
+仅要求有效 Bearer Token（`auth:sanctum`），不要求 `pad:imaging` 等具体 ability。返回完整 JSON，与 `docs/SPINE_MAPPING_DATA.json` 及 Web 独立沙盘 `/spine-mapping-standalone` 同源。移动端可在线同步最新版本，并内置一份 JSON 作为离线兜底。
+
+成功 `200`（仅展示首部与一个节段，实际返回全部 4 段）：
+
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "schema_version": 1,
+    "source_view": "spine-mapping-standalone",
+    "title": "脊柱-内脏神经映射系统",
+    "description": "基于现代解剖学与自主神经系统的可视化图谱……",
+    "disclaimer": "免责声明：本图谱仅供解剖学与生物力学理论探讨……",
+    "segments": [
+      {
+        "id": "cervical",
+        "title": "颈椎段 (C1-C7)",
+        "subtitle": "副交感神经的「总闸门」",
+        "nerveType": "副交感神经 (主要为迷走神经)",
+        "sysType": "parasympathetic",
+        "icon": "fa-brain",
+        "organs": [
+          { "name": "大脑/脑干", "icon": "fa-brain" },
+          { "name": "膈肌 (C3-C5)", "icon": "fa-lungs" }
+        ],
+        "symptoms": ["血管性/紧张性头痛", "呼吸表浅 (膈神经受限)"],
+        "logic": "上颈段（枕骨-C2）直接关系到迷走神经的出口……"
+      }
+    ]
+  }
+}
+```
+
+完整数据固定包含 4 个节段：`cervical`、`upperThoracic`、`midLowerThoracic`、`lumbarSacral`；`sysType` 为 `parasympathetic` / `sympathetic`，`icon` 为 Font Awesome 类名。接口只读、无分页、无缓存版本号；客户端可自行持久化并按 `schema_version` 做兼容。
+
+---
+
 ## 5. 体态评估 JSON 精确结构
 
 来源：
@@ -1397,7 +1708,8 @@ Map<String, String?> circumference; // 输入框可直接保存文本
 - 删除或单独修改客户套餐；
 - 修改/删除消费流水、删除签名；
 - 评估的硬删除接口（评估的列表/详情/创建/更新/对比已开放，见 4.8）；
-- 影像上传、列表与康复记录；
+- 影像记录的硬删除接口（影像列表/详情/创建/更新/前后对比已开放，见 4.9）；
+- 康复记录之外的影像归档管理；
 - 提成报表、导出、系统设置；
 - 预约及其他业务资源的删除接口（取消预约请使用状态 `0`）。
 
@@ -1412,3 +1724,4 @@ Map<String, String?> circumference; // 输入框可直接保存文本
 | 2026-12-10 | Phase 0 / v1 | 新增登录、注销、当前用户、初始化字典；记录评估三个 JSON 字段的真实结构 |
 | 2026-12-11 | Phase 1 / v1 | 新增预约、客户多套餐聚合、建档、购卡/升级、划扣、体验开单、流水及 PNG/WebP 签名上传契约；补充 201、分页、0 天永久有效、客户编号和多人提成口径 |
 | 2026-12-12 | Phase 2 / v1 | 新增体态评估列表、客户评估列表、详情、新建、更新（multipart/Base64 画板上传与保留/清空规则）与同客户 2–5 条成效对比聚合接口契约；补全 `dictionaries/init` 评估字典的 `basic_measurements` 说明；明确对比分组行（`groups`/`rows`/`delta`/`delta_text`/`trend`/`changed`）结构 |
+| 2026-12-14 | Phase 3 / v1 | 新增影像列表、客户列表与计数、详情、新建、更新及康复前后 6 视角对比契约；明确 `photo_urls` 的 6 个 exact key、`photos[...]`/`video` multipart 字段、WebP 1080/50 与视频 50MB 规范、未传保留/显式清空规则及第 6 视角侧坐/背坐与 `side_sitting` 历史别名；新增 `GET /tools/spine-mapping` 与 `docs/SPINE_MAPPING_DATA.json` 数据源说明；注明上传服务器限制建议 ≥64M |
