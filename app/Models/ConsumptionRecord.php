@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
 class ConsumptionRecord extends Model
@@ -38,6 +39,47 @@ class ConsumptionRecord extends Model
         self::SOURCE_MEMBER => '会员',
         self::SOURCE_TRIAL => '体验',
     ];
+
+    /**
+     * 年度 1–12 月服务指标，缺失月份补 0。
+     *
+     * clients 与顶部“本月服务人次”卡片完全同源：COUNT(DISTINCT patient_profile_id)，
+     * patient_profile_id 为 NULL 的无档案散客不计入去重客户数。
+     * sessions 按 treatment_date 汇总 deducted_sessions；0、NULL 等非正值兜底计 1 次，
+     * 无档案散客与体验记录均包含在内。
+     *
+     * @return array<int, array{clients: int, sessions: int}>
+     */
+    public static function monthlyServiceMetrics(int $year): array
+    {
+        $metrics = array_fill_keys(range(1, 12), ['clients' => 0, 'sessions' => 0]);
+        $monthExpression = DB::getDriverName() === 'sqlite'
+            ? "CAST(strftime('%m', treatment_date) AS INTEGER)"
+            : 'MONTH(treatment_date)';
+
+        $clientCounts = static::query()
+            ->whereYear('treatment_date', $year)
+            ->selectRaw($monthExpression.' as month, COUNT(DISTINCT patient_profile_id) as total')
+            ->groupBy('month')
+            ->pluck('total', 'month');
+
+        $sessionCounts = static::query()
+            ->whereYear('treatment_date', $year)
+            ->selectRaw(
+                $monthExpression.' as month, SUM(CASE WHEN COALESCE(deducted_sessions, 0) > 0 THEN deducted_sessions ELSE 1 END) as total'
+            )
+            ->groupBy('month')
+            ->pluck('total', 'month');
+
+        foreach ($metrics as $month => $_) {
+            $metrics[$month] = [
+                'clients' => (int) ($clientCounts->get($month) ?? 0),
+                'sessions' => (int) ($sessionCounts->get($month) ?? 0),
+            ];
+        }
+
+        return $metrics;
+    }
 
     protected function customerSignatureUrl(): Attribute
     {

@@ -475,16 +475,17 @@
 
 ---
 
-### 6.2 年度月度统计图表（双图并排）
+### 6.2 年度月度统计图表（双图并排 + 服务指标全宽图）
 
-**功能描述：** 在统计卡片下方以 2 列网格同行并排展示两个年度图表，各占 50% 宽度，高度统一为 300px。顶部统计卡片 `DashboardStatsOverview` 保持 `columnSpan='full'`、`sort=1`；图表 `sort=2/3`。桌面端网格列数为 `['md' => 2, 'xl' => 2]`。
+**功能描述：** 在统计卡片下方以 2 列网格同行展示销售额/服务产值双折线图与新增客户柱状图，各占 50% 宽度；其下新增一张占满整行的「月度服务人次与服务次数」双折线图，高度统一为 300px。顶部统计卡片 `DashboardStatsOverview` 保持 `columnSpan='full'`、`sort=1`；图表 `sort=2/3/4`。桌面端网格列数为 `['md' => 2, 'xl' => 2]`。
 
 | 功能点 | 状态 | 说明 |
 | ------ | ---- | ---- |
 | 双折线图：月度销售额与服务产值 | ✅ 已完成 | 今年 1–12 月，两条平滑曲线（tension 0.3），图例开启，Y 轴从 0 开始 |
 | 柱状图：月度新增客户人数 | ✅ 已完成 | 今年 1–12 月，翡翠绿 `#10b981`，Y 轴从 0 开始且仅显示整数刻度 |
-| 缺失月份补 0 | ✅ 已完成 | 两图均固定 1–12 月标签，无数据月份补 0 |
-| 口径对齐 | ✅ 已完成 | 销售额/服务产值与上方统计卡片完全一致 |
+| 双折线图：月度服务人次与服务次数 | ✅ 已完成 | `MonthlyServiceMetricsChart`，`sort=4`、`columnSpan='full'`、最大高度 300px；青蓝 `#06b6d4` 人次曲线 + 紫色 `#8b5cf6` 次数曲线，tension 0.3，图例开启，Y 轴从 0 开始且仅显示整数刻度 |
+| 缺失月份补 0 | ✅ 已完成 | 三图均固定 1–12 月标签，无数据月份补 0 |
+| 口径对齐 | ✅ 已完成 | 销售额/服务产值与上方统计卡片一致；服务人次由 `ConsumptionRecord::monthlyServiceMetrics()` 统一聚合，卡片与图表共用 `COUNT(DISTINCT patient_profile_id)`，无档案散客（NULL）不计人次；服务次数按 `treatment_date` 汇总，`deducted_sessions` 为 0/NULL 时每条兜底 1 次，散客体验记录正常计入 |
 | 旧图清理 | ✅ 已完成 | 移除功能重叠的 `RevenueChart`，避免仪表板出现重复图表 |
 
 **图表 1：月度销售额与服务产值（双折线图）**
@@ -506,11 +507,23 @@
 | 配色 | 边框 `#10b981`，半透明填充 `rgba(16, 185, 129, 0.5)`，`borderRadius=4` |
 | Y 轴 | `beginAtZero=true`，`ticks.precision=0`（仅整数刻度） |
 
+**图表 3：月度服务人次与服务次数（双折线图，全宽）**
+
+| 项 | 配置 |
+| ---- | ---- |
+| 标题 | `{今年}年 月度服务人次与服务次数趋势` |
+| 服务人次曲线 | 青蓝 `#06b6d4`，每月 `COUNT(DISTINCT patient_profile_id)`，与顶部“本月服务人次”卡片同源，NULL 散客不计 |
+| 服务次数曲线 | 紫色 `#8b5cf6`，每月 `SUM(CASE WHEN deducted_sessions > 0 THEN deducted_sessions ELSE 1 END)`，包含散客与体验记录 |
+| X 轴 | 固定 `1月` … `12月`，缺失月份补 0 |
+| 布局/交互 | `sort=4`、`columnSpan='full'`、`maxHeight='300px'`；`legend.display=true`；`scales.y.beginAtZero=true`、`ticks.precision=0` |
+
 **文件位置：**
 - `app/Filament/Pages/Dashboard.php`（2 列布局与 widget 注册）
 - `app/Filament/Widgets/DashboardStatsOverview.php`（顶部统计卡片，`columnSpan='full'`、`sort=1`）
 - `app/Filament/Widgets/MonthlyRevenueAndOutputChart.php`（双折线图，`sort=2`）
 - `app/Filament/Widgets/MonthlyNewPatientsChart.php`（柱状图，`sort=3`）
+- `app/Filament/Widgets/MonthlyServiceMetricsChart.php`（服务人次/次数双折线图，`sort=4`）
+- `app/Models/ConsumptionRecord.php`（`monthlyServiceMetrics()` 统一月度聚合口径）
 
 ---
 
