@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\V1\AssessmentController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\ConsumptionController;
 use App\Http\Controllers\Api\V1\DictionaryController;
+use App\Http\Controllers\Api\V1\ImagingController;
 use App\Http\Controllers\Api\V1\PatientController;
 use Illuminate\Support\Facades\Route;
 
@@ -57,6 +58,17 @@ Route::prefix('v1')->group(function (): void {
             Route::put('assessments/{assessment}', [AssessmentController::class, 'update'])->name('api.v1.assessments.update');
             // 兼容 multipart 文件上传：POST 携带 _method=PUT（或直接 POST）走同一更新逻辑。
             Route::post('assessments/{assessment}', [AssessmentController::class, 'update'])->name('api.v1.assessments.update.multipart');
+        });
+
+        Route::middleware('ability:pad:imaging')->group(function (): void {
+            Route::get('imaging', [ImagingController::class, 'index'])->name('api.v1.imaging.index');
+            Route::get('imaging/{imaging}', [ImagingController::class, 'show'])->name('api.v1.imaging.show');
+            Route::get('patients/{patientId}/imaging', [ImagingController::class, 'patientIndex'])->name('api.v1.patients.imaging.index');
+            Route::post('patients/{patientId}/imaging', [ImagingController::class, 'store'])->name('api.v1.patients.imaging.store');
+            Route::get('patients/{patientId}/imaging/compare', [ImagingController::class, 'compare'])->name('api.v1.patients.imaging.compare');
+            Route::put('imaging/{imaging}', [ImagingController::class, 'update'])->name('api.v1.imaging.update');
+            // 兼容 multipart 文件上传：POST 携带 _method=PUT（或直接 POST）走同一更新逻辑。
+            Route::post('imaging/{imaging}', [ImagingController::class, 'update'])->name('api.v1.imaging.update.multipart');
         });
     });
 });

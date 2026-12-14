@@ -633,6 +633,20 @@
 | 评估字典补全 | ✅ 已完成 | `GET /api/v1/dictionaries/init` 的评估字典统一由 `AssessmentService::dictionary()` 派生，完整覆盖围度字段（键名/中文名/单位）、柔软度部位与选项、侧面 7 项与背面 7 项体态部位及各部位完整多选标签选项，避免移动端硬编码，且与 Web 表单定义零漂移 |
 | 权限控制 | ✅ 已完成 | 评估路由校验 `pad:assessments`；公用设备不开放已完成评估的硬删除接口 |
 
+### 9.6 影像记录 CRUD、照片视频上传与前后分屏对比 API
+
+**功能描述：** 面向 Android Pad「影像对比」一级菜单，复用 `ImagingService` 提供影像记录浏览、详情、分视角照片与步姿视频上传、更新保留及康复前后 6 视角对齐。
+
+| 功能点 | 状态 | 说明 |
+| ------ | ---- | ---- |
+| 全局影像列表 | ✅ 已完成 | `GET /api/v1/imaging`，按康复日期与 id 倒序分页，支持 `patient_profile_id`、`record_type`（1 前 / 2 后 / 3 中）、`keyword`（客户姓名/编号/记录编号），附带客户简要信息、完整图片 URL、照片数与是否有视频 |
+| 客户影像列表 | ✅ 已完成 | `GET /api/v1/patients/{patientId}/imaging`，分页返回记录并附 `counts`（before/after/during/total） |
+| 影像详情 | ✅ 已完成 | `GET /api/v1/imaging/{id}`，返回 `photo_paths`（原始相对路径）、`photo_urls`（同 6 键完整 URL）与 `photos`（按 SOP 排序的 key/label/path/url），以及完整视频播放 URL |
+| 新建影像记录 | ✅ 已完成 | `POST /api/v1/patients/{patientId}/imaging`，multipart 支持 `photos[front]` 等 6 视角字段与 `video`；允许先建记录、分次补图，不因缺图阻塞；照片压缩为 WebP（宽≤1080、质量 50），视频限 mp4/mov、50MB，存至 `imaging/videos/Y-m-d/` |
+| 更新影像记录 | ✅ 已完成 | `PUT /api/v1/imaging/{id}` 或 `POST /api/v1/imaging/{id}`（multipart）；单视角替换、补传/替换视频、修改日期与备注；未传视角与原视频保留，`clear_photos[]`/`clear_video` 可显式清空 |
+| 前后分屏对比 | ✅ 已完成 | `GET /api/v1/patients/{patientId}/imaging/compare`，支持 `before_id`、`after_id`，缺省自动取最新康复前/后；按侧立、侧弯、正立、正弯、背立、坐姿返回 6 组对齐图片、双视频、日期与备注；第 6 视角前显示侧坐、后显示背坐，存储键统一 `back_sitting` 并兼容历史 `side_sitting` |
+| 权限控制 | ✅ 已完成 | 影像路由校验 `pad:imaging`；公用设备不开放硬删除接口 |
+
 ---
 
 ## 已移除功能
