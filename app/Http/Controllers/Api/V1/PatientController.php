@@ -26,6 +26,7 @@ class PatientController extends Controller
     {
         $validated = $request->validate([
             'keyword' => ['nullable', 'string', 'max:100'],
+            'has_imaging' => ['nullable', 'in:0,1'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
             'page' => ['nullable', 'integer', 'min:1'],
         ]);
@@ -39,14 +40,21 @@ class PatientController extends Controller
                 $query->orderByDesc('id');
             }])
             ->withCount('activePackages as active_package_count')
+            ->withCount('imagingRecords')
             ->withSum('activePackages as total_remaining_sessions', 'remaining_sessions')
             ->withMax('consumptionRecords as last_treatment_date', 'treatment_date')
+            ->when(! empty($validated['has_imaging']), function ($query): void {
+                $query->has('imagingRecords');
+            })
             ->when($keyword !== '', function ($query) use ($escapedKeyword): void {
                 $query->where(function ($query) use ($escapedKeyword): void {
                     $query->where('name', 'like', "%{$escapedKeyword}%")
                         ->orWhere('phone', 'like', "%{$escapedKeyword}%")
                         ->orWhere('patient_id', 'like', "%{$escapedKeyword}%");
                 });
+            })
+            ->when(! empty($validated['has_imaging']), function ($query): void {
+                $query->orderByDesc('imaging_records_count');
             })
             ->orderByDesc('id')
             ->paginate($perPage);
@@ -176,6 +184,7 @@ class PatientController extends Controller
         return array_merge($this->patientBase($patient), [
             'active_packages' => PatientPackageResource::collection($patient->activePackages)->resolve(),
             'active_package_count' => (int) ($patient->active_package_count ?? 0),
+            'imaging_records_count' => (int) ($patient->imaging_records_count ?? 0),
             'total_remaining_sessions' => (int) ($patient->total_remaining_sessions ?? 0),
             'last_treatment_date' => $this->dateOnly($patient->last_treatment_date),
         ]);

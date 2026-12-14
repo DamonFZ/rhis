@@ -20,6 +20,7 @@ class PatientApiTest extends Phase1ApiTestCase
         $this->createPatientProfilesTable();
         $this->createPackageTables();
         $this->createConsumptionTables();
+        $this->createImagingRecordsTable();
 
         $this->authenticatePad($this->createApiUser());
     }
@@ -90,6 +91,54 @@ class PatientApiTest extends Phase1ApiTestCase
         $this->getJson('/api/v1/patients?keyword=LS-SEARCH-002')
             ->assertOk()
             ->assertJsonPath('data.list.0.id', $other->id);
+    }
+
+    public function test_patient_list_includes_imaging_count_and_has_imaging_filter(): void
+    {
+        $withTwo = PatientProfile::create(['patient_id' => 'LS-IMG-CNT-2', 'name' => '两张影像']);
+        $withOne = PatientProfile::create(['patient_id' => 'LS-IMG-CNT-1', 'name' => '一张影像']);
+        $without = PatientProfile::create(['patient_id' => 'LS-IMG-CNT-0', 'name' => '没有影像']);
+
+        foreach ([[$withTwo, 1], [$withTwo, 3], [$withOne, 2]] as [$patient, $type]) {
+            $patient->imagingRecords()->create([
+                'record_no' => 'IR-CNT-'.uniqid(),
+                'record_type' => $type,
+                'treatment_date' => '2026-12-14',
+            ]);
+        }
+
+        $this->getJson('/api/v1/patients?keyword=LS-IMG-CNT')
+            ->assertOk()
+            ->assertJsonPath('data.list.0.imaging_records_count', 0)
+            ->assertJsonPath('data.list.1.imaging_records_count', 1)
+            ->assertJsonPath('data.list.2.imaging_records_count', 2);
+
+        $response = $this->getJson('/api/v1/patients?has_imaging=1&per_page=100')
+            ->assertOk()
+            ->assertJsonPath('data.pagination.total', 2);
+
+        $list = collect($response->json('data.list'));
+        $this->assertSame([2, 1], $list->pluck('imaging_records_count')->all());
+        $this->assertFalse($list->contains('id', $without->id));
+
+        $this->getJson('/api/v1/patients?has_imaging=0&keyword=LS-IMG-CNT')
+            ->assertOk()
+            ->assertJsonPath('data.pagination.total', 3);
+    }
+
+    private function createImagingRecordsTable(): void
+    {
+        Schema::create('imaging_records', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('patient_profile_id');
+            $table->string('record_no', 50)->unique();
+            $table->tinyInteger('record_type')->default(1);
+            $table->date('treatment_date');
+            $table->json('photo_urls')->nullable();
+            $table->string('video_url', 255)->nullable();
+            $table->text('remark')->nullable();
+            $table->timestamps();
+        });
     }
 
     public function test_create_patient_generates_unique_number_and_detail_returns_all_packages_and_records(): void

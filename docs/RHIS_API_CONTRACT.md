@@ -178,7 +178,7 @@ Token 当前不设置固定过期时间（`expires_at=null`），属于长期设
 | POST | `/patients/{patientId}/assessments/compare` | `pad:assessments` | 同一客户 2–5 条评估的成效对比聚合 |
 | GET | `/imaging` | `pad:imaging` | 全局近期影像记录分页列表 |
 | GET | `/patients/{patientId}/imaging` | `pad:imaging` | 客户影像记录列表及前/后/中计数 |
-| GET | `/patients/{patientId}/imaging/compare` | `pad:imaging` | 康复前后 6 视角分屏对比 |
+| GET | `/patients/{patientId}/imaging/compare` | `pad:imaging` | 任意两条影像记录 6 视角对比；不足 2 条返回 200 结构化提示 |
 | GET | `/imaging/{id}` | `pad:imaging` | 单条影像记录完整详情 |
 | POST | `/patients/{patientId}/imaging` | `pad:imaging` | 新建影像记录（分视角照片 + 视频） |
 | PUT | `/imaging/{id}` | `pad:imaging` | 更新影像记录 |
@@ -638,6 +638,7 @@ Authorization: Bearer <token>
 | Query 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | keyword | string | 否 | 模糊匹配姓名、电话、客户编号；最多 100 字符，`%`/`_` 按普通字符处理 |
+| has_imaging | int | 否 | `1` 仅返回至少有 1 条影像记录的客户，并按 `imaging_records_count` 倒序；`0` 或不传不限制。供「发起对比 → 选择客户」弹窗使用 |
 | page | int | 否 | 默认 1 |
 | per_page | int | 否 | 默认 15，范围 1–100 |
 
@@ -684,6 +685,7 @@ GET /api/v1/patients?keyword=13800138000&page=1&per_page=15
           }
         ],
         "active_package_count": 1,
+        "imaging_records_count": 6,
         "total_remaining_sessions": 8,
         "last_treatment_date": "2026-12-10"
       }
@@ -698,7 +700,7 @@ GET /api/v1/patients?keyword=13800138000&page=1&per_page=15
 }
 ```
 
-有效套餐与 Web 模型口径一致：`status=active`、`remaining_sessions>0`，且 `expiry_date` 为 `null` 或不早于今天。`last_treatment_date` 取该客户消费记录的最大康复日期，没有记录时为 `null`。
+有效套餐与 Web 模型口径一致：`status=active`、`remaining_sessions>0`，且 `expiry_date` 为 `null` 或不早于今天。`last_treatment_date` 取该客户消费记录的最大康复日期，没有记录时为 `null`。`imaging_records_count` 为该客户全部影像记录数（含康复前/中/后），由 `withCount('imagingRecords')` 聚合返回，无影像时为 `0`；默认排序仍为客户 ID 倒序，仅当 `has_imaging=1` 时追加影像数倒序。
 
 ### 4.6.2 新建客户
 
@@ -1361,21 +1363,63 @@ Query：`record_type`、`per_page`、`page`。客户不存在返回 404。成功
 
 成功 `200`，`data` 为更新后的 4.9.1 对象。
 
-### 4.9.7 康复前后 6 视角对比
+### 4.9.7 任意两条影像记录 6 视角对比（康复前/中/后）
 
 `GET /patients/{patientId}/imaging/compare`
+
+`record_type` 完整枚举：`1` 康复前、`2` 康复后、`3` 康复中。对比不再强制要求同时具备康复前与康复后，支持任意两条不同记录（如前 vs 中、中 vs 后、同类型不同日期）。
 
 Query（均可选）：
 
 | 参数 | 说明 |
 | --- | --- |
-| `before_id` | 指定康复前记录，必须属于该客户 |
-| `after_id` | 指定康复后记录，必须属于该客户 |
+| `left_id` | 左侧记录 ID，必须属于该客户、且与右侧不同；新客户端推荐 |
+| `right_id` | 右侧记录 ID，必须属于该客户、且与左侧不同；新客户端推荐 |
+| `before_id` | `left_id` 的兼容别名；同时传时以 `left_id` 为准 |
+| `after_id` | `right_id` 的兼容别名；同时传时以 `right_id` 为准 |
 
-- 两个都不传：自动取该客户**最新一条康复前**与**最新一条康复后**（按 `treatment_date`、`id` 倒序）。
-- 只传其中一个：另一个自动取对应类型的最新记录。
-- 指定记录不属于该客户：`422`，`message` 为「所选影像记录不全部属于该客户」。
-- 缺少任一类型记录或两条为同一记录：`422`（缺少时 `message` 为「该客户缺少可对比的康复前或康复后影像记录」）。
+默认配对规则（客户记录 ≥2 且未显式指定两侧时）：
+
+1. **最早一条康复前** vs **最新一条康复后**；
+2. 若无可用康复后，则 **最早一条康复前** vs **最新一条康复中**；
+3. 若仍未命中（例如只有康复中/康复后或同类型记录），则按 `treatment_date`、`id` 升序取 **最早一条** vs **最新一条**。
+
+只指定一侧时，另一侧按上述默认规则选择；若与指定记录相同，则改取另一条不同记录。指定 ID 不属于该客户返回 `422`，`message` 为「所选影像记录不全部属于该客户」；两侧为同一记录返回 `422`，`message` 为「请选择两条不同的影像记录进行对比」。
+
+**记录不足 2 条不视为错误**：HTTP `200`、`can_compare=false`，`reason` 给出可直接展示的提示，`available_records` 仍返回已有 0/1 条记录，`angles=[]`，各记录字段与视频为 `null`。示例：
+
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "can_compare": false,
+    "reason": "该客户当前仅有 1 条影像记录，至少需要 2 条记录才能进行对比",
+    "patient": { "id": 5, "name": "王客户", "patient_id": "LS20260001" },
+    "left_record": null,
+    "right_record": null,
+    "before_record": null,
+    "after_record": null,
+    "before": null,
+    "after": null,
+    "angles": [],
+    "videos": { "left": null, "right": null, "before": null, "after": null },
+    "available_records": [
+      {
+        "id": 21,
+        "record_no": "IR-B-001",
+        "record_type": 1,
+        "record_type_label": "康复前",
+        "treatment_date": "2026-12-01",
+        "photo_count": 6,
+        "has_video": false
+      }
+    ]
+  }
+}
+```
+
+可对比时返回 `can_compare=true`、`reason=null`，并携带按 `treatment_date`、`id` **升序**排列的完整 `available_records`（字段同上，供前端重新选择左右记录）。`left_record`/`right_record` 为新字段，`before_record`/`after_record` 及旧版 `before`/`after` 为兼容别名，分别指向同一条左侧/右侧记录。
 
 成功 `200`：
 
@@ -1384,8 +1428,10 @@ Query（均可选）：
   "code": 0,
   "message": "ok",
   "data": {
+    "can_compare": true,
+    "reason": null,
     "patient": { "id": 5, "name": "王客户", "patient_id": "LS20260001" },
-    "before": {
+    "left_record": {
       "id": 21,
       "record_no": "IR-B-001",
       "record_type": 1,
@@ -1395,7 +1441,7 @@ Query（均可选）：
       "video_path": "imaging_videos/before.mp4",
       "video_url": "https://<域名>/storage/imaging_videos/before.mp4"
     },
-    "after": {
+    "right_record": {
       "id": 28,
       "record_no": "IR-A-001",
       "record_type": 2,
@@ -1405,6 +1451,10 @@ Query（均可选）：
       "video_path": "imaging/videos/2026-12-10/after.mp4",
       "video_url": "https://<域名>/storage/imaging/videos/2026-12-10/after.mp4"
     },
+    "before_record": { "id": 21, "record_no": "IR-B-001", "record_type": 1, "record_type_label": "康复前", "treatment_date": "2026-12-01", "remark": "康复前备注", "video_path": "imaging_videos/before.mp4", "video_url": "https://<域名>/storage/imaging_videos/before.mp4" },
+    "after_record": { "id": 28, "record_no": "IR-A-001", "record_type": 2, "record_type_label": "康复后", "treatment_date": "2026-12-10", "remark": "康复后备注", "video_path": "imaging/videos/2026-12-10/after.mp4", "video_url": "https://<域名>/storage/imaging/videos/2026-12-10/after.mp4" },
+    "before": { "id": 21, "record_no": "IR-B-001", "record_type": 1, "record_type_label": "康复前", "treatment_date": "2026-12-01", "remark": "康复前备注", "video_path": "imaging_videos/before.mp4", "video_url": "https://<域名>/storage/imaging_videos/before.mp4" },
+    "after": { "id": 28, "record_no": "IR-A-001", "record_type": 2, "record_type_label": "康复后", "treatment_date": "2026-12-10", "remark": "康复后备注", "video_path": "imaging/videos/2026-12-10/after.mp4", "video_url": "https://<域名>/storage/imaging/videos/2026-12-10/after.mp4" },
     "angles": [
       {
         "key": "left_side",
@@ -1414,7 +1464,13 @@ Query（均可选）：
         "before_path": "imaging/2026/12/01/left_b.webp",
         "before_url": "https://<域名>/storage/imaging/2026/12/01/left_b.webp",
         "after_path": "imaging/2026/12/10/left_a.webp",
-        "after_url": "https://<域名>/storage/imaging/2026/12/10/left_a.webp"
+        "after_url": "https://<域名>/storage/imaging/2026/12/10/left_a.webp",
+        "left_label": "侧立",
+        "right_label": "侧立",
+        "left_path": "imaging/2026/12/01/left_b.webp",
+        "left_url": "https://<域名>/storage/imaging/2026/12/01/left_b.webp",
+        "right_path": "imaging/2026/12/10/left_a.webp",
+        "right_url": "https://<域名>/storage/imaging/2026/12/10/left_a.webp"
       },
       {
         "key": "right_side",
@@ -1468,14 +1524,20 @@ Query（均可选）：
       }
     ],
     "videos": {
+      "left": "https://<域名>/storage/imaging_videos/before.mp4",
+      "right": "https://<域名>/storage/imaging/videos/2026-12-10/after.mp4",
       "before": "https://<域名>/storage/imaging_videos/before.mp4",
       "after": "https://<域名>/storage/imaging/videos/2026-12-10/after.mp4"
-    }
+    },
+    "available_records": [
+      { "id": 21, "record_no": "IR-B-001", "record_type": 1, "record_type_label": "康复前", "treatment_date": "2026-12-01", "photo_count": 6, "has_video": true },
+      { "id": 28, "record_no": "IR-A-001", "record_type": 2, "record_type_label": "康复后", "treatment_date": "2026-12-10", "photo_count": 6, "has_video": true }
+    ]
   }
 }
 ```
 
-`angles` 固定 6 项，顺序同 4.9.0 SOP 表；某一侧未上传时对应 `*_path`/`*_url` 为 `null`，前端显示占位即可，不影响其他视角对比。`before`/`after` 内已包含日期与备注，可直接渲染双列头部。
+`angles` 固定 6 项，顺序同 4.9.0 SOP 表；每项均含 `left_label/right_label`、`left_path/left_url`、`right_path/right_url`，并保留含义相同的 `before_*/after_*` 兼容字段。某一侧未上传时对应路径/URL 为 `null`，前端显示占位即可，不影响其他视角对比。`left_record`/`right_record`（及兼容的 `before`/`after`）内已包含日期与备注，可直接渲染双列头部。
 
 ---
 
@@ -1725,3 +1787,4 @@ Map<String, String?> circumference; // 输入框可直接保存文本
 | 2026-12-11 | Phase 1 / v1 | 新增预约、客户多套餐聚合、建档、购卡/升级、划扣、体验开单、流水及 PNG/WebP 签名上传契约；补充 201、分页、0 天永久有效、客户编号和多人提成口径 |
 | 2026-12-12 | Phase 2 / v1 | 新增体态评估列表、客户评估列表、详情、新建、更新（multipart/Base64 画板上传与保留/清空规则）与同客户 2–5 条成效对比聚合接口契约；补全 `dictionaries/init` 评估字典的 `basic_measurements` 说明；明确对比分组行（`groups`/`rows`/`delta`/`delta_text`/`trend`/`changed`）结构 |
 | 2026-12-14 | Phase 3 / v1 | 新增影像列表、客户列表与计数、详情、新建、更新及康复前后 6 视角对比契约；明确 `photo_urls` 的 6 个 exact key、`photos[...]`/`video` multipart 字段、WebP 1080/50 与视频 50MB 规范、未传保留/显式清空规则及第 6 视角侧坐/背坐与 `side_sitting` 历史别名；新增 `GET /tools/spine-mapping` 与 `docs/SPINE_MAPPING_DATA.json` 数据源说明；注明上传服务器限制建议 ≥64M |
+| 2026-12-14 | Phase 3 修复 / v1 | 影像对比放宽为康复前/中/后任意两条不同记录，支持 `left_id/right_id`（兼容 `before_id/after_id`）与三级默认配对；新增 `can_compare`、`reason`、`available_records`、`left_record/right_record`，记录不足 2 条由 422 改为 200 结构化提示；客户列表新增 `imaging_records_count` 与 `has_imaging=1` 筛选 |

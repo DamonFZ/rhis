@@ -309,33 +309,117 @@ class ImagingApiTest extends Phase1ApiTestCase
         $this->assertSame(url('storage/imaging/a-sit.webp'), $sixth['after_url']);
     }
 
-    public function test_compare_defaults_to_latest_before_and_after(): void
+    public function test_compare_defaults_to_earliest_before_and_latest_after_and_exposes_available_records(): void
     {
         $patient = PatientProfile::create(['patient_id' => 'LS-IMG-AUTO', 'name' => '自动对比客户']);
-        $this->createRecord($patient, ['record_no' => 'IR-AUTO-B-OLD', 'record_type' => 1, 'treatment_date' => '2026-01-01']);
-        $latestBefore = $this->createRecord($patient, ['record_no' => 'IR-AUTO-B-NEW', 'record_type' => 1, 'treatment_date' => '2026-03-01']);
+        $earliestBefore = $this->createRecord($patient, ['record_no' => 'IR-AUTO-B-OLD', 'record_type' => 1, 'treatment_date' => '2026-01-01']);
+        $this->createRecord($patient, ['record_no' => 'IR-AUTO-B-NEW', 'record_type' => 1, 'treatment_date' => '2026-03-01']);
         $latestAfter = $this->createRecord($patient, ['record_no' => 'IR-AUTO-A', 'record_type' => 2, 'treatment_date' => '2026-04-01']);
+
+        $response = $this->getJson('/api/v1/patients/'.$patient->id.'/imaging/compare')
+            ->assertOk()
+            ->assertJsonPath('data.can_compare', true)
+            ->assertJsonPath('data.left_record.id', $earliestBefore->id)
+            ->assertJsonPath('data.right_record.id', $latestAfter->id)
+            ->assertJsonPath('data.before_record.id', $earliestBefore->id)
+            ->assertJsonPath('data.after_record.id', $latestAfter->id)
+            ->assertJsonCount(3, 'data.available_records')
+            ->assertJsonPath('data.available_records.0.record_no', 'IR-AUTO-B-OLD')
+            ->assertJsonPath('data.available_records.0.record_type_label', '康复前');
+
+        $this->assertArrayHasKey('photo_count', $response->json('data.available_records.0'));
+        $this->assertArrayHasKey('has_video', $response->json('data.available_records.0'));
+    }
+
+    public function test_compare_supports_before_vs_during_and_left_right_aliases(): void
+    {
+        $patient = PatientProfile::create(['patient_id' => 'LS-IMG-DURING', 'name' => '康复中对比客户']);
+        $before = $this->createRecord($patient, ['record_no' => 'IR-D-B', 'record_type' => 1, 'treatment_date' => '2026-01-01']);
+        $during = $this->createRecord($patient, ['record_no' => 'IR-D-D', 'record_type' => 3, 'treatment_date' => '2026-02-01']);
+
+        $this->getJson('/api/v1/patients/'.$patient->id.'/imaging/compare?left_id='.$before->id.'&right_id='.$during->id)
+            ->assertOk()
+            ->assertJsonPath('data.can_compare', true)
+            ->assertJsonPath('data.left_record.record_type', 1)
+            ->assertJsonPath('data.right_record.record_type', 3)
+            ->assertJsonPath('data.before.id', $before->id)
+            ->assertJsonPath('data.after.id', $during->id);
+
+        $this->getJson('/api/v1/patients/'.$patient->id.'/imaging/compare?left_id='.$before->id)
+            ->assertOk()
+            ->assertJsonPath('data.left_record.id', $before->id)
+            ->assertJsonPath('data.right_record.id', $during->id);
+
+        // 不传参数且没有康复后时：最早康复前 vs 最新康复中。
+        $this->getJson('/api/v1/patients/'.$patient->id.'/imaging/compare')
+            ->assertOk()
+            ->assertJsonPath('data.left_record.id', $before->id)
+            ->assertJsonPath('data.right_record.id', $during->id);
+    }
+
+    public function test_compare_supports_two_same_type_records_and_falls_back_to_earliest_latest(): void
+    {
+        $patient = PatientProfile::create(['patient_id' => 'LS-IMG-SAME', 'name' => '同类型对比客户']);
+        $first = $this->createRecord($patient, ['record_no' => 'IR-SAME-1', 'record_type' => 3, 'treatment_date' => '2026-01-01']);
+        $second = $this->createRecord($patient, ['record_no' => 'IR-SAME-2', 'record_type' => 3, 'treatment_date' => '2026-02-01']);
+        $third = $this->createRecord($patient, ['record_no' => 'IR-SAME-3', 'record_type' => 3, 'treatment_date' => '2026-03-01']);
+
+        $this->getJson('/api/v1/patients/'.$patient->id.'/imaging/compare?before_id='.$second->id.'&after_id='.$third->id)
+            ->assertOk()
+            ->assertJsonPath('data.left_record.id', $second->id)
+            ->assertJsonPath('data.right_record.id', $third->id);
 
         $this->getJson('/api/v1/patients/'.$patient->id.'/imaging/compare')
             ->assertOk()
-            ->assertJsonPath('data.before.id', $latestBefore->id)
-            ->assertJsonPath('data.after.id', $latestAfter->id);
+            ->assertJsonPath('data.left_record.id', $first->id)
+            ->assertJsonPath('data.right_record.id', $third->id);
     }
 
-    public function test_compare_rejects_other_patients_and_incomplete_pair(): void
+    public function test_compare_with_zero_or_one_record_returns_200_structured_prompt(): void
+    {
+        $empty = PatientProfile::create(['patient_id' => 'LS-IMG-EMPTY', 'name' => '无影像客户']);
+        $single = PatientProfile::create(['patient_id' => 'LS-IMG-ONE', 'name' => '单影像客户']);
+        $record = $this->createRecord($single, [
+            'record_no' => 'IR-ONLY-1',
+            'photo_urls' => ['front' => 'imaging/only.webp'],
+            'video_url' => 'imaging/videos/only.mp4',
+        ]);
+
+        $this->getJson('/api/v1/patients/'.$empty->id.'/imaging/compare')
+            ->assertOk()
+            ->assertJsonPath('data.can_compare', false)
+            ->assertJsonPath('data.reason', '该客户当前仅有 0 条影像记录，至少需要 2 条记录才能进行对比')
+            ->assertJsonCount(0, 'data.available_records')
+            ->assertJsonCount(0, 'data.angles');
+
+        $this->getJson('/api/v1/patients/'.$single->id.'/imaging/compare')
+            ->assertOk()
+            ->assertJsonPath('data.can_compare', false)
+            ->assertJsonPath('data.reason', '该客户当前仅有 1 条影像记录，至少需要 2 条记录才能进行对比')
+            ->assertJsonCount(1, 'data.available_records')
+            ->assertJsonPath('data.available_records.0.id', $record->id)
+            ->assertJsonPath('data.available_records.0.photo_count', 1)
+            ->assertJsonPath('data.available_records.0.has_video', true);
+    }
+
+    public function test_compare_rejects_other_patients_and_same_record(): void
     {
         $patient = PatientProfile::create(['patient_id' => 'LS-IMG-OWN', 'name' => '本人客户']);
         $other = PatientProfile::create(['patient_id' => 'LS-IMG-FOREIGN', 'name' => '他人客户']);
         $before = $this->createRecord($patient, ['record_no' => 'IR-OWN-B', 'record_type' => 1]);
+        $this->createRecord($patient, ['record_no' => 'IR-OWN-SECOND', 'record_type' => 3]);
         $foreignAfter = $this->createRecord($other, ['record_no' => 'IR-OTHER-A', 'record_type' => 2]);
 
         $this->getJson('/api/v1/patients/'.$patient->id.'/imaging/compare?before_id='.$before->id.'&after_id='.$foreignAfter->id)
             ->assertStatus(422)
             ->assertJsonPath('message', '所选影像记录不全部属于该客户');
 
-        $this->getJson('/api/v1/patients/'.$patient->id.'/imaging/compare')
+        $second = $this->createRecord($patient, ['record_no' => 'IR-OWN-2', 'record_type' => 3]);
+        $this->getJson('/api/v1/patients/'.$patient->id.'/imaging/compare?left_id='.$before->id.'&right_id='.$before->id)
             ->assertStatus(422)
-            ->assertJsonPath('message', '该客户缺少可对比的康复前或康复后影像记录');
+            ->assertJsonPath('message', '请选择两条不同的影像记录进行对比');
+
+        $this->assertNotSame($before->id, $second->id);
     }
 
     public function test_imaging_routes_require_imaging_ability(): void

@@ -658,7 +658,8 @@
 | 影像详情 | ✅ 已完成 | `GET /api/v1/imaging/{id}`，返回 `photo_paths`（原始相对路径）、`photo_urls`（同 6 键完整 URL）与 `photos`（按 SOP 排序的 key/label/path/url），以及完整视频播放 URL |
 | 新建影像记录 | ✅ 已完成 | `POST /api/v1/patients/{patientId}/imaging`，multipart 支持 `photos[front]` 等 6 视角字段与 `video`；允许先建记录、分次补图，不因缺图阻塞；照片压缩为 WebP（宽≤1080、质量 50），视频限 mp4/mov、50MB，存至 `imaging/videos/Y-m-d/` |
 | 更新影像记录 | ✅ 已完成 | `PUT /api/v1/imaging/{id}` 或 `POST /api/v1/imaging/{id}`（multipart）；单视角替换、补传/替换视频、修改日期与备注；未传视角与原视频保留，`clear_photos[]`/`clear_video` 可显式清空 |
-| 前后分屏对比 | ✅ 已完成 | `GET /api/v1/patients/{patientId}/imaging/compare`，支持 `before_id`、`after_id`，缺省自动取最新康复前/后；按侧立、侧弯、正立、正弯、背立、坐姿返回 6 组对齐图片、双视频、日期与备注；第 6 视角前显示侧坐、后显示背坐，存储键统一 `back_sitting` 并兼容历史 `side_sitting` |
+| 前后分屏对比 | ✅ 已完成 | `GET /api/v1/patients/{patientId}/imaging/compare`，支持 `left_id`、`right_id`（兼容 `before_id`、`after_id`）指定任意两条不同记录，不再强制康复前+康复后；默认最早康复前 vs 最新康复后 → 最早康复前 vs 最新康复中 → 最早 vs 最新；按侧立、侧弯、正立、正弯、背立、坐姿返回 6 组对齐图片、双视频、日期与备注；第 6 视角保留侧坐/背坐文案，存储键统一 `back_sitting` 并兼容历史 `side_sitting`；返回 `available_records` 供选择；少于 2 条时 HTTP 200 + `can_compare=false` 与引导文案，不再报 422 |
+| 客户影像数量标记 | ✅ 已完成 | 客户列表通过 `withCount('imagingRecords')` 返回 `imaging_records_count`，支持 `has_imaging=1` 仅看有影像客户并按数量倒序，供移动端「发起对比 → 选择客户」弹窗使用 |
 | 权限控制 | ✅ 已完成 | 影像路由校验 `pad:imaging`；公用设备不开放硬删除接口 |
 
 ### 9.7 脊柱-内脏神经映射数据接口

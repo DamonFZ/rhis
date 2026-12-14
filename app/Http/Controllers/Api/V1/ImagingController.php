@@ -142,46 +142,72 @@ class ImagingController extends Controller
     }
 
     /**
-     * 康复前后 6 视角分屏对比。未传 before_id/after_id 时自动取最新一对。
+     * 任意两条影像记录分屏对比。支持康复前/中/后及同类型不同日期记录。
+     * 少于 2 条时返回 200 + can_compare=false，便于前端引导补拍。
      */
     public function compare(CompareImagingRequest $request, int $patientId): JsonResponse
     {
         $patient = PatientProfile::findOrFail($patientId);
-        $validated = $request->validated();
+        $records = $this->imagingService->recordsForPatient($patientId);
+        $availableRecords = $this->imagingService->availableRecords($records);
 
-        if (! empty($validated['before_id']) || ! empty($validated['after_id'])) {
-            $before = isset($validated['before_id'])
-                ? ImagingRecord::query()->where('patient_profile_id', $patientId)->find($validated['before_id'])
-                : null;
-            $after = isset($validated['after_id'])
-                ? ImagingRecord::query()->where('patient_profile_id', $patientId)->find($validated['after_id'])
-                : null;
+        if ($records->count() < 2) {
+            $count = $records->count();
 
-            if (($before === null && isset($validated['before_id'])) || ($after === null && isset($validated['after_id']))) {
-                return ApiResponse::error(422, '所选影像记录不全部属于该客户');
-            }
-
-            $latest = $this->imagingService->latestPair($patientId);
-            $before ??= $latest['before'];
-            $after ??= $latest['after'];
-        } else {
-            $latest = $this->imagingService->latestPair($patientId);
-            $before = $latest['before'];
-            $after = $latest['after'];
+            return ApiResponse::success([
+                'can_compare' => false,
+                'reason' => "该客户当前仅有 {$count} 条影像记录，至少需要 2 条记录才能进行对比",
+                'patient' => [
+                    'id' => $patient->id,
+                    'name' => $patient->name,
+                    'patient_id' => $patient->patient_id,
+                ],
+                'left_record' => null,
+                'right_record' => null,
+                'before_record' => null,
+                'after_record' => null,
+                'before' => null,
+                'after' => null,
+                'angles' => [],
+                'videos' => [
+                    'left' => null,
+                    'right' => null,
+                    'before' => null,
+                    'after' => null,
+                ],
+                'available_records' => $availableRecords,
+            ]);
         }
 
-        if (! $before || ! $after) {
-            return ApiResponse::error(422, '该客户缺少可对比的康复前或康复后影像记录');
+        $ids = $request->pairIds();
+        $defaultPair = $this->imagingService->defaultPair($records);
+        $byId = $records->keyBy('id');
+
+        $left = $ids['left'] !== null ? $byId->get($ids['left']) : $defaultPair['left'];
+        $right = $ids['right'] !== null ? $byId->get($ids['right']) : $defaultPair['right'];
+
+        if (($ids['left'] !== null && ! $left) || ($ids['right'] !== null && ! $right)) {
+            return ApiResponse::error(422, '所选影像记录不全部属于该客户');
         }
 
-        if ($before->id === $after->id) {
-            return ApiResponse::error(422, '康复前与康复后不能是同一条记录');
+        // 只指定一侧时，若默认另一侧与其相同，则改取最早/最新的另一条，保证可对比。
+        if ($ids['left'] !== null && $ids['right'] === null && $right && $left?->id === $right->id) {
+            $right = $records->last(fn (ImagingRecord $record): bool => $record->id !== $left->id);
+        }
+        if ($ids['right'] !== null && $ids['left'] === null && $left && $left->id === $right?->id) {
+            $left = $records->first(fn (ImagingRecord $record): bool => $record->id !== $right->id);
         }
 
-        $before->setRelation('patientProfile', $patient);
-        $after->setRelation('patientProfile', $patient);
+        if (! $left || ! $right || $left->id === $right->id) {
+            return ApiResponse::error(422, '请选择两条不同的影像记录进行对比');
+        }
 
-        return ApiResponse::success($this->imagingService->compare($before, $after));
+        $left->setRelation('patientProfile', $patient);
+        $right->setRelation('patientProfile', $patient);
+
+        return ApiResponse::success(
+            $this->imagingService->compare($left, $right, $availableRecords)
+        );
     }
 
     private function persist(ImagingRecord $record, StoreImagingRecordRequest $request): ImagingRecord
