@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Mobile;
 use App\Http\Controllers\Controller;
 use App\Models\ImagingRecord;
 use App\Models\PatientProfile;
+use App\Services\ImagingService;
 use Illuminate\Http\Request;
 
 class ImagingController extends Controller
@@ -46,9 +47,10 @@ class ImagingController extends Controller
         ];
 
         $pairs = [];
+        $imagingService = app(ImagingService::class);
         foreach ($angles as $key => $label) {
-            $urlA = ($recordA->photo_urls[$key] ?? null) ? asset('storage/' . $recordA->photo_urls[$key]) : null;
-            $urlB = ($recordB->photo_urls[$key] ?? null) ? asset('storage/' . $recordB->photo_urls[$key]) : null;
+            $urlA = $imagingService->photoUrl($recordA->photo_urls, $key);
+            $urlB = $imagingService->photoUrl($recordB->photo_urls, $key);
 
             if ($urlA && $urlB) {
                 $pairs[$key] = [

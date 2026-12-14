@@ -3,15 +3,12 @@
 namespace App\Filament\Resources\PatientProfileResource\RelationManagers;
 
 use App\Models\PatientPackage;
+use App\Services\ImagingService;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables;
 use Filament\Tables\Table;
-use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
-use Intervention\Image\Drivers\Gd\Driver;
-use Intervention\Image\ImageManager;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 
 class ImagingRecordsRelationManager extends RelationManager
@@ -23,14 +20,7 @@ class ImagingRecordsRelationManager extends RelationManager
     private function createCompressedImageUploader(string $filename): \Closure
     {
         return function (TemporaryUploadedFile $file) use ($filename): string {
-            $manager = new ImageManager(new Driver);
-            $image = $manager->read($file->getRealPath());
-            $image->scaleDown(width: 1080);
-            $encoded = $image->toWebp(50);
-            $path = 'imaging/'.date('Y/m/d').'/'.$filename.'_'.Str::random(32).'.webp';
-            Storage::disk('public')->put($path, $encoded->toString());
-
-            return $path;
+            return app(ImagingService::class)->storePhoto($file, $filename);
         };
     }
 
@@ -43,7 +33,7 @@ class ImagingRecordsRelationManager extends RelationManager
                         Forms\Components\TextInput::make('record_no')
                             ->label('记录编号')
                             ->disabled()
-                            ->default(fn () => 'IR'.date('YmdHis').rand(100, 999)),
+                            ->default(fn () => app(ImagingService::class)->generateRecordNo()),
                         Forms\Components\Select::make('record_type')
                             ->label('记录类型')
                             ->options([
@@ -214,7 +204,7 @@ class ImagingRecordsRelationManager extends RelationManager
                         // 创建ImagingRecord
                         $imagingRecord = \App\Models\ImagingRecord::create([
                             'patient_profile_id' => $patientProfile->id,
-                            'record_no' => $data['record_no'] ?? 'IR'.date('YmdHis').rand(100, 999),
+                            'record_no' => $data['record_no'] ?? app(ImagingService::class)->generateRecordNo(),
                             'record_type' => $data['record_type'],
                             'treatment_date' => $data['treatment_date'],
                             'photo_urls' => $data['photo_urls'] ?? null,

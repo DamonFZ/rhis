@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\ImagingService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -27,7 +28,7 @@ class ImagingRecord extends Model
     {
         static::creating(function (self $record) {
             if (empty($record->record_no)) {
-                $record->record_no = 'IR' . date('YmdHis') . rand(100, 999);
+                $record->record_no = app(ImagingService::class)->generateRecordNo();
             }
             if (empty($record->treatment_date)) {
                 $record->treatment_date = now()->toDateString();
