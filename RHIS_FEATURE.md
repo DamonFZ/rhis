@@ -647,6 +647,16 @@
 | 前后分屏对比 | ✅ 已完成 | `GET /api/v1/patients/{patientId}/imaging/compare`，支持 `before_id`、`after_id`，缺省自动取最新康复前/后；按侧立、侧弯、正立、正弯、背立、坐姿返回 6 组对齐图片、双视频、日期与备注；第 6 视角前显示侧坐、后显示背坐，存储键统一 `back_sitting` 并兼容历史 `side_sitting` |
 | 权限控制 | ✅ 已完成 | 影像路由校验 `pad:imaging`；公用设备不开放硬删除接口 |
 
+### 9.7 脊柱-内脏神经映射数据接口
+
+**功能描述：** 将 Web 独立沙盘的脊柱节段、神经类型、支配器官、关联症状与徒手干预逻辑抽离为统一 JSON 数据源，Web 沙盘与 Pad 共用，支持移动端在线同步及内置离线兜底。
+
+| 功能点 | 状态 | 说明 |
+| ------ | ---- | ---- |
+| 标准化映射数据 | ✅ 已完成 | `docs/SPINE_MAPPING_DATA.json` 完整保留 4 个节段（颈椎 C1-C7、胸椎上段 T1-T4、胸椎中下段 T5-T11、腰骶段 T12-L2/S2-S4）、16 个器官标签、16 条症状及全部干预文案；含 title/description/disclaimer，字段与 Web 沙盘一致 |
+| 只读查询接口 | ✅ 已完成 | `GET /api/v1/tools/spine-mapping`，仅要求 `auth:sanctum`（不限制具体 Pad ability），直接返回完整结构化 JSON |
+| Web 沙盘同源复用 | ✅ 已完成 | `/spine-mapping-standalone` 改为由 `SpineMappingService` 读取同一 JSON 并注入 `spineData`，页面渲染与交互不变，避免 Web/API 数据漂移 |
+
 ---
 
 ## 已移除功能

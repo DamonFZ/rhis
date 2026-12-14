@@ -35,6 +35,9 @@ Route::prefix('mobile')->middleware($mobileMiddlewares)->group(function () {
     Route::get('records/compare', [\App\Http\Controllers\Mobile\ImagingController::class, 'compare'])->name('mobile.records.compare');
 });
 
-Route::get('/spine-mapping-standalone', function () {
-    return view('spine-mapping-standalone');
+Route::get('/spine-mapping-standalone', function (\App\Services\SpineMappingService $spineMappingService) {
+    $spineMapping = $spineMappingService->data();
+    $spineData = collect($spineMapping['segments'])->keyBy('id')->all();
+
+    return view('spine-mapping-standalone', compact('spineMapping', 'spineData'));
 })->name('spine.mapping.standalone')->middleware(['web', 'auth']);
