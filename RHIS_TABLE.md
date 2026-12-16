@@ -371,9 +371,34 @@
 
 ---
 
-## 15. Laravel 系统表
+## 15. app_versions（Pad 应用版本表）
 
-### 15.1 password_reset_tokens（密码重置 Token 表）
+| 字段名 | 类型 | 是否可为空 | 默认值 | 备注 |
+| --- | --- | --- | --- | --- |
+| id | bigint(20) unsigned | 否 | 自增 | 主键 |
+| platform | varchar(20) | 否 | android | 平台；当前仅 Android |
+| version_name | varchar(50) | 否 | - | 版本名，如 `1.0.2`（对应 Flutter `+` 前） |
+| version_code | int(10) unsigned | 否 | - | 版本号（对应 Flutter `+` 后），同一平台内唯一、递增，作为更新比对基准 |
+| apk_path | varchar(255) | 否 | - | APK 在 `public` 磁盘的相对路径，如 `releases/rhis-pad-v1.0.2-3.apk` |
+| apk_size | bigint(20) unsigned | 否 | 0 | APK 字节数；`apk_path` 变化且文件存在时由模型自动计算 |
+| apk_sha256 | varchar(64) | 是 | NULL | APK SHA-256；由模型自动读取计算，用于下载完整性校验 |
+| release_notes | text | 是 | NULL | 更新日志，支持多行 |
+| is_force | tinyint(1) | 否 | 0 | 是否强制更新；开启后旧版本必须升级 |
+| is_active | tinyint(1) | 否 | 1 | 是否发布生效；仅生效版本参与检测 |
+| created_at | timestamp | 是 | NULL | 创建时间 |
+| updated_at | timestamp | 是 | NULL | 更新时间 |
+
+**唯一约束：** `(platform, version_code)`，名称 `app_versions_platform_version_unique`
+
+**索引：** `platform`、`version_code`、`(platform, is_active, version_code)`
+
+**说明：** APK 实体存放于 `storage/app/public/releases/`，不纳入 Git；下载统一经 `/api/v1/app/version/{id}/download` 流式返回，不直接暴露静态文件。
+
+---
+
+## 16. Laravel 系统表
+
+### 16.1 password_reset_tokens（密码重置 Token 表）
 
 | 字段名 | 类型 | 是否可为空 | 备注 |
 | --- | --- | --- | --- |
@@ -381,7 +406,7 @@
 | token | varchar(255) | 否 | Token |
 | created_at | timestamp | 是 | 创建时间 |
 
-### 15.2 failed_jobs（失败任务表）
+### 16.2 failed_jobs（失败任务表）
 
 | 字段名 | 类型 | 是否可为空 | 默认值 | 备注 |
 | --- | --- | --- | --- | --- |
@@ -395,7 +420,7 @@
 
 **唯一约束：** `uuid`
 
-### 15.3 personal_access_tokens（API Token 表）
+### 16.3 personal_access_tokens（API Token 表）
 
 | 字段名 | 类型 | 是否可为空 | 默认值 | 备注 |
 | --- | --- | --- | --- | --- |
@@ -414,7 +439,7 @@
 
 **索引：** `(tokenable_type, tokenable_id)`
 
-### 15.4 migrations（迁移记录表）
+### 16.4 migrations（迁移记录表）
 
 | 字段名 | 类型 | 是否可为空 | 默认值 | 备注 |
 | --- | --- | --- | --- | --- |
@@ -459,4 +484,4 @@ patient_profiles ────< patient_packages ──────────�
 
 ---
 
-*最后核对：2026-12-10*
+*最后核对：2026-12-16*
