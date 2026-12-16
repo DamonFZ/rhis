@@ -10,6 +10,7 @@ use Filament\Facades\Filament;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 use Tests\TestCase;
 
@@ -29,6 +30,7 @@ class AppVersionResourceTest extends TestCase
         abort_unless(DB::getDriverName() === 'sqlite' && DB::getDatabaseName() === ':memory:', 500, '版本资源测试必须运行在内存 SQLite。');
 
         Filament::setCurrentPanel(Filament::getPanel('admin'));
+        Storage::fake('public');
 
         Schema::create('users', function (Blueprint $table): void {
             $table->id();
@@ -93,6 +95,35 @@ class AppVersionResourceTest extends TestCase
             ])
             ->call('create')
             ->assertHasFormErrors(['version_code' => 'unique']);
+    }
+
+    public function test_create_uploads_apk_with_canonical_name_and_computes_metadata(): void
+    {
+        $file = \Illuminate\Http\UploadedFile::fake()->createWithContent(
+            'release.apk',
+            'rhis-apk-upload-content'
+        );
+
+        Livewire::test(CreateAppVersion::class)
+            ->fillForm([
+                'platform' => 'android',
+                'version_name' => '1.0.2',
+                'version_code' => 3,
+                'apk_path' => $file,
+                'release_notes' => "修复对比\n优化上传",
+                'is_force' => true,
+                'is_active' => true,
+            ])
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        $version = AppVersion::query()->where('version_code', 3)->firstOrFail();
+        $this->assertSame('releases/rhis-pad-v1.0.2-3.apk', $version->apk_path);
+        $this->assertSame(strlen('rhis-apk-upload-content'), $version->apk_size);
+        $this->assertSame(hash('sha256', 'rhis-apk-upload-content'), $version->apk_sha256);
+        $this->assertTrue($version->is_force);
+        $this->assertTrue($version->is_active);
+        Storage::disk('public')->assertExists($version->apk_path);
     }
 
     private function createVersion(string $name, int $code, bool $active): AppVersion

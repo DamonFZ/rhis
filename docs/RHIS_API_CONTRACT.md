@@ -184,8 +184,10 @@ Token 当前不设置固定过期时间（`expires_at=null`），属于长期设
 | PUT | `/imaging/{id}` | `pad:imaging` | 更新影像记录 |
 | POST | `/imaging/{id}` | `pad:imaging` | 更新影像记录（multipart 兼容） |
 | GET | `/tools/spine-mapping` | Bearer（任意 Pad Token） | 脊柱-内脏神经映射完整数据 |
+| GET | `/app/version/check` | **公开，无需 Token** | Pad OTA 版本检测 |
+| GET | `/app/version/{id}/download` | **公开，无需 Token** | APK 流式下载 |
 
-以下路径均相对于 `/api/v1`。除登录、注销、`me` 和初始化字典外，表中业务接口还要求 Token 具备对应 ability；缺少权限返回 403。
+以下路径均相对于 `/api/v1`。除登录、OTA 版本检测/下载、注销、`me` 和初始化字典外，表中业务接口还要求 Token 具备对应 ability；缺少权限返回 403。
 
 ---
 
@@ -1583,6 +1585,91 @@ Query（均可选）：
 
 ---
 
+## 4.11 Pad 应用版本检测与 APK 下载（OTA）
+
+两个接口均为**公开只读**，不要求 `Authorization`，确保设备在登录页或旧 Token 失效时仍能检查并下载更新。版本由 Filament「设置 → Pad版本管理」发布；仅 `is_active=true` 的记录参与检测。`version_code` 是唯一更新比对基准（对应 Flutter `pubspec.yaml` 中 `+` 后的数字），`version_name` 对应 `+` 前的展示版本名。
+
+### 4.11.1 版本检测
+
+`GET /app/version/check`
+
+Query 参数：
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `platform` | string | 否 | `android` | 平台，最长 20；当前发布 Android |
+| `current_version_code` | int | 否 | `0` | 设备当前 versionCode，≥0；用于计算 `has_update` |
+
+查询该平台 `is_active=true` 且 `version_code` 最大的一条。`has_update = latest.version_code > current_version_code`；当前版本已是最新或更高时为 `false`，但 `latest` 仍返回最新发布记录。
+
+有发布版本时成功 `200`：
+
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "has_update": true,
+    "latest": {
+      "id": 3,
+      "platform": "android",
+      "version_name": "1.0.2",
+      "version_code": 3,
+      "apk_size": 25821184,
+      "formatted_size": "24.6 MB",
+      "apk_sha256": "9f2c7a4d8e1b6c3f0a5d7e9b2c4f6a8d1e3b5c7f9a0d2e4b6c8f1a3d5e7b9c0",
+      "release_notes": "1. 新增影像任意两条对比\n2. 优化评估画板上传\n3. 修复部分机型视频播放问题",
+      "is_force": true,
+      "download_url": "https://<域名>/api/v1/app/version/3/download",
+      "published_at": "2026-12-16T15:30:00+08:00"
+    }
+  }
+}
+```
+
+无任何已发布版本（或指定平台无发布版本）时：
+
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "has_update": false,
+    "latest": null
+  }
+}
+```
+
+字段说明：
+
+- `apk_size`：字节数；`formatted_size`：后台展示用可读大小。
+- `apk_sha256`：APK 文件 SHA-256；若历史记录未计算可能为 `null`，新上传由后端自动写入。客户端下载完成后建议校验。
+- `is_force=true`：强制更新，门店设备应完成升级后才能继续使用；`has_update=false` 时不应拦截。
+- `download_url`：指向流式下载接口，客户端应直接使用，不要自行拼接 `/storage/releases/...`。
+- `published_at`：记录创建时间（ISO 8601），不是 APK 文件修改时间。
+- 参数校验失败（如 `current_version_code=-1`）返回 `422`，错误位于 `data.errors`。
+
+### 4.11.2 APK 下载
+
+`GET /app/version/{id}/download`
+
+无需 Token。成功时返回二进制文件流（不是统一 JSON 包装），响应头：
+
+```http
+Content-Type: application/vnd.android.package-archive
+Content-Length: 25821184
+Content-Disposition: attachment; filename="rhis-pad-v1.0.2.apk"
+Cache-Control: no-cache, no-store, must-revalidate
+```
+
+- 文件名固定为 `rhis-pad-v{version_name}.apk`；`Content-Length` 为精确字节数，Dio/OkHttp 可据此计算下载百分比与总进度。
+- 客户端应以二进制方式接收，不要按 API JSON 解包；下载中断可在支持 Range 的部署环境下实现断点续传（当前接口不承诺 Range）。
+- 版本不存在：`404` JSON，`message="版本不存在"`。
+- 记录存在但 APK 文件缺失：`404` JSON，`message="APK 文件不存在或已被移除"`。
+- 若使用 Nginx 反向代理，请确保不会缓冲/截断大文件，并核对上传与下载超时、`client_max_body_size`；APK 上传建议 PHP `upload_max_filesize`、`post_max_size` 与 Nginx `client_max_body_size` 均 **≥ 100M**（推荐留余量设为 128M），同时合理调大 PHP `max_execution_time` / `max_input_time`。Livewire 临时上传上限已设为 102400 KB。
+
+---
+
 ## 5. 体态评估 JSON 精确结构
 
 来源：
@@ -1772,6 +1859,7 @@ Map<String, String?> circumference; // 输入框可直接保存文本
 - 评估的硬删除接口（评估的列表/详情/创建/更新/对比已开放，见 4.8）；
 - 影像记录的硬删除接口（影像列表/详情/创建/更新/前后对比已开放，见 4.9）；
 - 康复记录之外的影像归档管理；
+- APK 的增量更新/差分包、灰度发布、按门店分配版本与下载断点续传 Range（当前为整包下载）；
 - 提成报表、导出、系统设置；
 - 预约及其他业务资源的删除接口（取消预约请使用状态 `0`）。
 
@@ -1788,3 +1876,4 @@ Map<String, String?> circumference; // 输入框可直接保存文本
 | 2026-12-12 | Phase 2 / v1 | 新增体态评估列表、客户评估列表、详情、新建、更新（multipart/Base64 画板上传与保留/清空规则）与同客户 2–5 条成效对比聚合接口契约；补全 `dictionaries/init` 评估字典的 `basic_measurements` 说明；明确对比分组行（`groups`/`rows`/`delta`/`delta_text`/`trend`/`changed`）结构 |
 | 2026-12-14 | Phase 3 / v1 | 新增影像列表、客户列表与计数、详情、新建、更新及康复前后 6 视角对比契约；明确 `photo_urls` 的 6 个 exact key、`photos[...]`/`video` multipart 字段、WebP 1080/50 与视频 50MB 规范、未传保留/显式清空规则及第 6 视角侧坐/背坐与 `side_sitting` 历史别名；新增 `GET /tools/spine-mapping` 与 `docs/SPINE_MAPPING_DATA.json` 数据源说明；注明上传服务器限制建议 ≥64M |
 | 2026-12-14 | Phase 3 修复 / v1 | 影像对比放宽为康复前/中/后任意两条不同记录，支持 `left_id/right_id`（兼容 `before_id/after_id`）与三级默认配对；新增 `can_compare`、`reason`、`available_records`、`left_record/right_record`，记录不足 2 条由 422 改为 200 结构化提示；客户列表新增 `imaging_records_count` 与 `has_imaging=1` 筛选 |
+| 2026-12-16 | Phase 4 / v1 | 新增公开免 Token 的 `GET /app/version/check` 与 `GET /app/version/{id}/download`；约定 `version_code` 比对、强制更新、APK SHA-256/体积/更新日志、精确 Content-Length 与规范下载文件名；补充 Filament Pad 版本发布及 ≥100M 上传配置建议 |

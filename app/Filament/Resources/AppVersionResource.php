@@ -9,7 +9,6 @@ use Filament\Forms\Form;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Unique;
 
 class AppVersionResource extends Resource
@@ -182,9 +181,10 @@ class AppVersionResource extends Resource
             $name = 'unknown';
         }
 
-        $safeName = Str::slug($name, '-');
+        $safeName = preg_replace('/[^A-Za-z0-9._-]+/', '-', $name) ?? '';
+        $safeName = trim($safeName, '.-_');
         if ($safeName === '') {
-            $safeName = 'v'.preg_replace('/[^A-Za-z0-9._-]/', '', $name);
+            $safeName = 'unknown';
         }
 
         $suffix = $code !== '' ? '-'.$code : '';
