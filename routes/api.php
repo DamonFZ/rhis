@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\V1\AppointmentController;
+use App\Http\Controllers\Api\V1\AppVersionController;
 use App\Http\Controllers\Api\V1\AssessmentController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\ConsumptionController;
@@ -23,6 +24,10 @@ Route::prefix('v1')->group(function (): void {
     Route::post('auth/login', [AuthController::class, 'login'])
         ->middleware('throttle:10,1')
         ->name('api.v1.auth.login');
+
+    // OTA 版本检测与下载为公开只读接口，不要求登录 Token。
+    Route::get('app/version/check', [AppVersionController::class, 'check'])->name('api.v1.app.version.check');
+    Route::get('app/version/{id}/download', [AppVersionController::class, 'download'])->name('api.v1.app.version.download')->whereNumber('id');
 
     Route::middleware(['auth:sanctum', 'active.user'])->group(function (): void {
         Route::post('auth/logout', [AuthController::class, 'logout'])->name('api.v1.auth.logout');

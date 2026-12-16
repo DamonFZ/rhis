@@ -681,8 +681,8 @@
 | 版本数据模型 | ✅ 已完成 | `app_versions` 保存平台、版本名/versionCode、APK 路径/体积/SHA-256、更新说明、强制更新与发布状态；`(platform, version_code)` 唯一；`AppVersion` 在 APK 路径变化时自动计算字节数与 SHA-256，提供 `formatted_size`、`download_url` |
 | Filament 版本管理 | ✅ 已完成 | 中文标签「Pad版本管理」，按 versionCode 倒序；表单含版本名、versionCode、APK 上传（public/releases，最大 100MB，仅校验 `.apk` 后缀、不限严苛 MIME）、多行更新说明、强制更新、立即发布；列表展示版本、大小、更新摘要、强制/发布状态、发布时间及「下载 APK」快捷按钮 |
 | 大文件上传配置 | ✅ 已完成 | Livewire 临时上传规则放宽为 `required,file,max:102400`（100MB），预览类型加入 `apk`；APK 与 `storage/app/public/releases/` 已加入 `.gitignore`，测试包不进入 Git |
-| 版本检测接口 | ⏳ 待开发 | 公开只读检测接口（任务 3） |
-| APK 下载接口 | ⏳ 待开发 | 流式下载、Content-Length/SHA-256（任务 3） |
+| 版本检测接口 | ✅ 已完成 | `GET /api/v1/app/version/check`，公开无需 Token；按 platform 返回最高生效版本，比较 `version_code` 得出 `has_update`，含大小、SHA-256、更新说明、强制标记、下载 URL 与发布时间；无发布版本时 `latest=null` |
+| APK 下载接口 | ✅ 已完成 | `GET /api/v1/app/version/{id}/download`，公开流式下载；显式 `application/vnd.android.package-archive`、精确 `Content-Length` 与 `rhis-pad-v{version_name}.apk` 文件名；版本或文件缺失返回 404 |
 
 ---
 
