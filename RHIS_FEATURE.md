@@ -672,6 +672,18 @@
 | 只读查询接口 | ✅ 已完成 | `GET /api/v1/tools/spine-mapping`，仅要求 `auth:sanctum`（不限制具体 Pad ability），直接返回完整结构化 JSON |
 | Web 沙盘同源复用 | ✅ 已完成 | `/spine-mapping-standalone` 改为由 `SpineMappingService` 读取同一 JSON 并注入 `spineData`，页面渲染与交互不变，避免 Web/API 数据漂移 |
 
+### 9.8 Pad 应用版本管理与 OTA
+
+**功能描述：** 在 Filament「设置 → Pad版本管理」发布 Android APK，维护版本号、更新说明、强制更新与发布状态，并为 Pad 提供版本检测及下载能力。
+
+| 功能点 | 状态 | 说明 |
+| ------ | ---- | ---- |
+| 版本数据模型 | ✅ 已完成 | `app_versions` 保存平台、版本名/versionCode、APK 路径/体积/SHA-256、更新说明、强制更新与发布状态；`(platform, version_code)` 唯一；`AppVersion` 在 APK 路径变化时自动计算字节数与 SHA-256，提供 `formatted_size`、`download_url` |
+| Filament 版本管理 | ✅ 已完成 | 中文标签「Pad版本管理」，按 versionCode 倒序；表单含版本名、versionCode、APK 上传（public/releases，最大 100MB，仅校验 `.apk` 后缀、不限严苛 MIME）、多行更新说明、强制更新、立即发布；列表展示版本、大小、更新摘要、强制/发布状态、发布时间及「下载 APK」快捷按钮 |
+| 大文件上传配置 | ✅ 已完成 | Livewire 临时上传规则放宽为 `required,file,max:102400`（100MB），预览类型加入 `apk`；APK 与 `storage/app/public/releases/` 已加入 `.gitignore`，测试包不进入 Git |
+| 版本检测接口 | ⏳ 待开发 | 公开只读检测接口（任务 3） |
+| APK 下载接口 | ⏳ 待开发 | 流式下载、Content-Length/SHA-256（任务 3） |
+
 ---
 
 ## 已移除功能
