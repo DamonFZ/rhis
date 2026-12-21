@@ -7,6 +7,7 @@ use App\Filament\Resources\PatientProfileResource\RelationManagers\AssessmentsRe
 use App\Filament\Resources\PatientProfileResource\RelationManagers\ConsumptionRecordsRelationManager;
 use App\Filament\Resources\PatientProfileResource\RelationManagers\ImagingRecordsRelationManager;
 use App\Filament\Resources\PatientProfileResource\RelationManagers\PatientPackagesRelationManager;
+use App\Models\ConsumptionRecord;
 use App\Models\PatientPackage;
 use App\Models\PatientProfile;
 use App\Models\User;
@@ -67,7 +68,12 @@ class PatientProfileResource extends Resource
     {
         return $table
             ->modifyQueryUsing(fn (\Illuminate\Database\Eloquent\Builder $query) => $query
-                ->with(['activePackages'])
+                ->with(['activePackages', 'latestConsumptionRecord'])
+                ->addSelect([
+                    'rehab_session_count' => ConsumptionRecord::query()
+                        ->selectRaw('COALESCE(SUM(CASE WHEN deducted_sessions > 0 THEN deducted_sessions ELSE 1 END), 0)')
+                        ->whereColumn('patient_profile_id', 'patient_profiles.id'),
+                ])
                 ->withExists([
                     'physicalAssessments',
                     'imagingRecords',
@@ -112,6 +118,11 @@ class PatientProfileResource extends Resource
                     })
                     ->weight('bold')
                     ->color(fn (int $state): string => $state > 0 ? 'success' : 'gray'),
+                Tables\Columns\TextColumn::make('rehab_session_count')
+                    ->label('康复次数')
+                    ->sortable()
+                    ->badge()
+                    ->color(fn (int $state): string => $state > 0 ? 'primary' : 'gray'),
                 Tables\Columns\TextColumn::make('latestConsumptionRecord.treatment_date')
                     ->label('最近康复日期')
                     ->formatStateUsing(fn ($state) => $state ? $state->format('Y-m-d') : '-')
