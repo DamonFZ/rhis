@@ -580,6 +580,26 @@
 **文件位置：**
 - `app/Filament/Pages/EmployeeCommissionReport.php`
 
+### 7.4 客户转化分析（新增）
+
+**功能描述：** 在「数据报表」分组下按月统计新增客户的转化率与转化周期（从建档到首次购买套餐的天数），采用 Cohort 同期群口径。
+
+| 功能点 | 状态 | 说明 |
+| ------ | ---- | ---- |
+| 同期群口径 | ✅ 已完成 | 建档日期 `COALESCE(join_date, DATE(created_at))`，首购日期 `COALESCE(purchase_date, DATE(created_at))`；转化周期取自然日差值并兜底为非负；`CustomerConversionService` 两条 SQL 完成整年聚合，无 N+1 |
+| 年度汇总卡片 | ✅ 已完成 | 5 张卡片：年度新增、已转化（含未转化副标题）、整体转化率、平均/中位转化周期、当日转化（含占已转化百分比） |
+| 双图表 | ✅ 已完成 | 左图月度新增/转化柱 + 转化率折线（右轴 0–100%）；右图四档周期分布柱（0天/1-7天/8-30天/30天+）；均复用 Filament 内置 ChartWidget，无外部 CDN |
+| 筛选栏 | ✅ 已完成 | 年份下拉（默认当前年，URL 可分享）、排除“单次”套餐开关（默认关闭），切换实时刷新全页 |
+| 12 月明细表 | ✅ 已完成 | 每月新增、已转化、转化率、当日转化、平均/中位周期、四档分布人数 |
+| 客户下钻弹窗 | ✅ 已完成 | 每行「查看明细」弹窗展示该月全部新增客户，支持 全部/已转化/未转化 切换；姓名新标签页跳转档案编辑；当日转化绿色徽章 |
+
+**文件位置：**
+- `app/Services/CustomerConversionService.php`
+- `app/Filament/Pages/CustomerConversionReport.php`
+- `app/Filament/Widgets/CustomerConversionTrendChart.php`
+- `app/Filament/Widgets/CustomerConversionCycleChart.php`
+- `resources/views/filament/pages/customer-conversion-report.blade.php`
+
 ---
 
 ## 模块九：Android Pad / API v1 基础底座
